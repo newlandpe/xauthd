@@ -4,7 +4,7 @@ use sea_orm::{ConnectionTrait, Database, DatabaseConnection, Schema};
 use std::sync::Arc;
 use xauth_core::config::{
     AuthFlowSettings, DatabaseSettings, JwtSettings, NetworkSettings, PasswordHashingSettings,
-    SecuritySettings, Settings, TotpSettings, WebSettings,
+    SecuritySettings, SessionIpCheckMode, Settings, TotpSettings, WebSettings,
 };
 
 pub async fn setup_test_db() -> DatabaseConnection {
@@ -62,6 +62,7 @@ pub fn get_test_settings() -> Arc<Settings> {
         security: SecuritySettings {
             max_failed_attempts: 5,
             failed_attempts_reset_interval: 3600,
+            session_ip_check: SessionIpCheckMode::Strict,
         },
         auth_flow: AuthFlowSettings {
             register_chain: vec!["password".into()],

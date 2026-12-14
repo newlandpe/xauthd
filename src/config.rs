@@ -57,10 +57,21 @@ pub struct JwtSettings {
     pub refresh_token_ttl: usize,
 }
 
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionIpCheckMode {
+    #[default]
+    Strict,
+    Subnet,
+    Off,
+}
+
 #[derive(Debug, Deserialize, Clone)]
 pub struct SecuritySettings {
     pub max_failed_attempts: i32,
     pub failed_attempts_reset_interval: i64,
+    #[serde(default)]
+    pub session_ip_check: SessionIpCheckMode,
 }
 
 #[derive(Debug, Deserialize, Clone)]
