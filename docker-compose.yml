@@ -9,5 +9,8 @@ services:
       - "8080:8080"   # Web Dashboard / OAuth2
     volumes:
       - ./xauthd.toml:/app/xauthd.toml
+      - ./templates:/app/templates
+      # If using static assets, mount the public directory as well
+      # - ./public:/app/public
       # If using SQLite, mount the database file/folder as well
       # - ./data:/app/data

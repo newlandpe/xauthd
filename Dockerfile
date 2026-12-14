@@ -17,6 +17,7 @@ RUN apt-get update && apt-get install -y libssl3 ca-certificates && rm -rf /var/
 WORKDIR /app
 COPY --from=builder /usr/src/xauthd/target/release/xauth-core /app/xauth-core
 COPY --from=builder /usr/src/xauthd/xauthd.example.toml /app/xauthd.toml
+COPY --from=builder /usr/src/xauthd/templates /app/templates
 
 EXPOSE 50051 8080
 
