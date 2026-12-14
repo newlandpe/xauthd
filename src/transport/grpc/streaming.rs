@@ -1,4 +1,6 @@
-use crate::xauth_v1::{core_command::CommandType, CoreCommand, PluginEvent};
+use crate::xauth_v1::{
+    core_command::CommandType, plugin_event::EventType, CoreCommand, PluginEvent,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot, RwLock};
@@ -22,7 +24,7 @@ pub async fn connect_server(
     tokio::spawn(async move {
         let mut registered_server_id = None;
         while let Ok(Some(event)) = in_stream.message().await {
-            if registered_server_id.is_none() {
+            if event.r#type == EventType::ServerStart as i32 && registered_server_id.is_none() {
                 registered_server_id = Some(event.server_id.clone());
                 clients
                     .write()
@@ -32,11 +34,14 @@ pub async fn connect_server(
                     "Registered streaming channel for server: {}",
                     event.server_id
                 );
+            } else if event.r#type == EventType::ServerStop as i32 {
+                clients.write().await.remove(&event.server_id);
+                info!("Server stopped, unregistered channel: {}", event.server_id);
             }
 
             info!("Event from {}: {:?}", event.server_id, event.r#type);
 
-            if event.r#type == 5 {
+            if event.r#type == EventType::ScopeDataResponse as i32 {
                 if let Ok(parsed_payload) =
                     serde_json::from_str::<serde_json::Value>(&event.payload)
                 {
