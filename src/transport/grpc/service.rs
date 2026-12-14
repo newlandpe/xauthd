@@ -164,7 +164,7 @@ impl AuthService for XAuthCoreService {
             self.settings.clone(),
         );
 
-        let result = sessions.validate(&req.session_token).await;
+        let result = sessions.validate(&req.session_token, &req.ip_address).await;
         Ok(Response::new(SessionResponse {
             is_valid: result.is_valid,
             username: result.username,
