@@ -1,11 +1,12 @@
 use crate::config::Settings;
 use crate::db::UserRepository;
+use crate::xauth_v1::AuthErrorCode;
 use std::sync::Arc;
 
 pub enum StepOutcome {
     Ok,
     Skip,
-    Fail(String),
+    Fail(AuthErrorCode, String),
 }
 
 pub struct AuthStepInput {
@@ -23,6 +24,7 @@ pub struct AuthStepResult {
     pub session_token: String,
     pub flow_token: String,
     pub action_payload: String,
+    pub error_code: AuthErrorCode,
 }
 
 pub struct AuthFlowService {
@@ -105,6 +107,7 @@ impl AuthFlowService {
                 session_token: String::new(),
                 flow_token: new_flow_token,
                 action_payload: String::new(),
+                error_code: AuthErrorCode::AuthErrorNone,
             });
         }
 
@@ -116,17 +119,17 @@ impl AuthFlowService {
                 if req.step_type == format!("{}_complete", current_step) {
                     Ok(StepOutcome::Ok)
                 } else {
-                    Err(AuthFlowError::Fail(format!(
-                        "Expected {}_complete",
-                        current_step
-                    )))
+                    Ok(StepOutcome::Fail(
+                        AuthErrorCode::AuthErrorInvalidStep,
+                        format!("Expected {}_complete", current_step),
+                    ))
                 }
             }
         }?;
 
         let (success, step_completed) = match &result {
             StepOutcome::Skip | StepOutcome::Ok => (true, true),
-            StepOutcome::Fail(_) => (false, false),
+            StepOutcome::Fail(_, _) => (false, false),
         };
 
         if step_completed {
@@ -188,6 +191,7 @@ impl AuthFlowService {
                     session_token: token,
                     flow_token: String::new(),
                     action_payload: String::new(),
+                    error_code: AuthErrorCode::AuthErrorNone,
                 });
             } else {
                 return Err(AuthFlowError::Internal(
@@ -196,9 +200,9 @@ impl AuthFlowService {
             }
         }
 
-        let message = match result {
-            StepOutcome::Fail(msg) => msg,
-            _ => String::new(),
+        let (error_code, message) = match result {
+            StepOutcome::Fail(code, msg) => (code, msg),
+            _ => (AuthErrorCode::AuthErrorNone, String::new()),
         };
 
         let next_step = &chain[step_index];
@@ -218,6 +222,7 @@ impl AuthFlowService {
             session_token: String::new(),
             flow_token: new_flow_token,
             action_payload: String::new(),
+            error_code,
         })
     }
 
@@ -245,7 +250,7 @@ impl AuthFlowService {
         }
 
         if user.failed_attempts >= self.settings.security.max_failed_attempts {
-            return Err(AuthFlowError::PermissionDenied(
+            return Err(AuthFlowError::AccountLocked(
                 "Too many failed attempts. Account locked.".into(),
             ));
         }
@@ -255,7 +260,10 @@ impl AuthFlowService {
             Ok(StepOutcome::Ok)
         } else {
             self.repo.increment_failed_attempts(user.id).await.ok();
-            Ok(StepOutcome::Fail("Invalid password!".into()))
+            Ok(StepOutcome::Fail(
+                AuthErrorCode::AuthErrorInvalidPassword,
+                "Invalid password!".into(),
+            ))
         }
     }
 
@@ -266,7 +274,10 @@ impl AuthFlowService {
         if self.repo.create_user(&req.username, &hash).await.is_ok() {
             Ok(StepOutcome::Ok)
         } else {
-            Ok(StepOutcome::Fail("User already exists!".into()))
+            Ok(StepOutcome::Fail(
+                AuthErrorCode::AuthErrorUserAlreadyExists,
+                "User already exists!".into(),
+            ))
         }
     }
 
@@ -350,10 +361,16 @@ impl AuthFlowService {
             if totp.check_current(&req.input_data).is_some() {
                 Ok(StepOutcome::Ok)
             } else {
-                Ok(StepOutcome::Fail("Invalid TOTP code".into()))
+                Ok(StepOutcome::Fail(
+                    AuthErrorCode::AuthErrorInvalidTotp,
+                    "Invalid TOTP code".into(),
+                ))
             }
         } else {
-            Ok(StepOutcome::Fail("Expected totp step".into()))
+            Ok(StepOutcome::Fail(
+                AuthErrorCode::AuthErrorInvalidStep,
+                "Expected totp step".into(),
+            ))
         }
     }
 }
@@ -361,9 +378,8 @@ impl AuthFlowService {
 #[derive(Debug)]
 pub enum AuthFlowError {
     Unauthenticated(String),
-    PermissionDenied(String),
+    AccountLocked(String),
     Internal(String),
-    Fail(String),
     TotpInit {
         otpauth_uri: String,
         flow_token: String,

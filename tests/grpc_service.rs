@@ -9,8 +9,8 @@ use xauth_core::db::UserRepository;
 use xauth_core::transport::grpc::XAuthCoreService;
 use xauth_core::xauth_v1::auth_service_server::AuthService;
 use xauth_core::xauth_v1::{
-    AuthStepRequest, EndSessionRequest, ForcePasswordChangeRequest, OAuthRevokeRequest,
-    OAuthTokenRequest, PlayerInfoRequest, SessionRequest,
+    AuthErrorCode, AuthStepRequest, EndSessionRequest, ForcePasswordChangeRequest,
+    OAuthRevokeRequest, OAuthTokenRequest, PlayerInfoRequest, SessionRequest,
 };
 
 #[tokio::test]
@@ -211,9 +211,10 @@ async fn test_process_auth_step_password_locked_account() {
         server_id: "test_server".into(),
     });
 
-    let err = service.process_auth_step(req).await.unwrap_err();
-    assert_eq!(err.code(), tonic::Code::PermissionDenied);
-    assert!(err.message().contains("locked"));
+    let resp = service.process_auth_step(req).await.unwrap().into_inner();
+    assert!(!resp.success);
+    assert_eq!(resp.error_code, AuthErrorCode::AuthErrorAccountLocked as i32);
+    assert!(resp.message.contains("locked"));
 }
 
 #[tokio::test]

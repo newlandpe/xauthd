@@ -1,8 +1,8 @@
 use crate::db::UserRepository;
 use crate::xauth_v1::auth_service_server::AuthService;
 use crate::xauth_v1::{
-    core_command::CommandType, AuthStepRequest, AuthStepResponse, CoreCommand, EndSessionRequest,
-    EndSessionResponse, ForcePasswordChangeRequest, ForcePasswordChangeResponse,
+    core_command::CommandType, AuthErrorCode, AuthStepRequest, AuthStepResponse, CoreCommand,
+    EndSessionRequest, EndSessionResponse, ForcePasswordChangeRequest, ForcePasswordChangeResponse,
     OAuthRevokeRequest, OAuthRevokeResponse, OAuthTokenRequest, OAuthTokenResponse,
     PlayerInfoRequest, PlayerInfoResponse, PluginEvent, SessionRequest, SessionResponse,
 };
@@ -14,6 +14,18 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
 
 use super::streaming::{connect_server, ClientSender, PendingScopeMap};
+
+fn auth_error_response(error_code: AuthErrorCode, message: String) -> Response<AuthStepResponse> {
+    Response::new(AuthStepResponse {
+        success: false,
+        message,
+        next_action: String::new(),
+        session_token: String::new(),
+        flow_token: String::new(),
+        action_payload: String::new(),
+        error_code: error_code as i32,
+    })
+}
 
 pub struct XAuthCoreService {
     db: DatabaseConnection,
@@ -93,7 +105,10 @@ impl AuthService for XAuthCoreService {
             .check(&crate::services::rate_limit::RateLimitType::Ip(ip))
             .await
         {
-            return Err(Status::resource_exhausted(e));
+            return Ok(auth_error_response(
+                AuthErrorCode::AuthErrorRateLimitedIp,
+                e.into(),
+            ));
         }
 
         if let Err(e) = self
@@ -103,7 +118,10 @@ impl AuthService for XAuthCoreService {
             ))
             .await
         {
-            return Err(Status::resource_exhausted(e));
+            return Ok(auth_error_response(
+                AuthErrorCode::AuthErrorRateLimitedUsername,
+                e.into(),
+            ));
         }
 
         let auth_flow = crate::services::auth_flow::AuthFlowService::new(
@@ -127,19 +145,19 @@ impl AuthService for XAuthCoreService {
                 session_token: result.session_token,
                 flow_token: result.flow_token,
                 action_payload: result.action_payload,
-                error_code: 0,
+                error_code: result.error_code as i32,
             })),
             Err(crate::services::auth_flow::AuthFlowError::Unauthenticated(msg)) => {
                 Err(Status::unauthenticated(msg))
             }
-            Err(crate::services::auth_flow::AuthFlowError::PermissionDenied(msg)) => {
-                Err(Status::permission_denied(msg))
+            Err(crate::services::auth_flow::AuthFlowError::AccountLocked(msg)) => {
+                Ok(auth_error_response(
+                    AuthErrorCode::AuthErrorAccountLocked,
+                    msg,
+                ))
             }
             Err(crate::services::auth_flow::AuthFlowError::Internal(msg)) => {
                 Err(Status::internal(msg))
-            }
-            Err(crate::services::auth_flow::AuthFlowError::Fail(msg)) => {
-                Err(Status::failed_precondition(msg))
             }
             Err(crate::services::auth_flow::AuthFlowError::TotpInit {
                 otpauth_uri,
@@ -151,7 +169,7 @@ impl AuthService for XAuthCoreService {
                 session_token: String::new(),
                 flow_token,
                 action_payload: String::new(),
-                error_code: 0,
+                error_code: AuthErrorCode::AuthErrorNone as i32,
             })),
         }
     }
