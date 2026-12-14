@@ -168,7 +168,7 @@ require_once __DIR__ . '/vendor/autoload.php';
 use ChernegaSergiy\XAuth\Grpc\AuthServiceClient;
 use ChernegaSergiy\XAuth\Grpc\AuthStepRequest;
 
-$client = new AuthServiceClient('localhost:5091', [
+$client = new AuthServiceClient('localhost:50051', [
     'credentials' => \Grpc\ChannelCredentials::createInsecure(),
 ]);
 
@@ -260,7 +260,7 @@ import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 
 ManagedChannel channel = ManagedChannelBuilder
-    .forAddress("localhost", 5091)
+    .forAddress("localhost", 50051)
     .usePlaintext()
     .build();
 
