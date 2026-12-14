@@ -547,14 +547,22 @@ async fn test_validate_session_strict_ip_mismatch() {
         session_token: token.clone(),
         ip_address: "192.168.1.20".into(),
     });
-    let mismatch_resp = service.validate_session(mismatch_req).await.unwrap().into_inner();
+    let mismatch_resp = service
+        .validate_session(mismatch_req)
+        .await
+        .unwrap()
+        .into_inner();
     assert!(!mismatch_resp.is_valid);
 
     let valid_req = Request::new(SessionRequest {
         session_token: token,
         ip_address: "192.168.1.10".into(),
     });
-    let valid_resp = service.validate_session(valid_req).await.unwrap().into_inner();
+    let valid_resp = service
+        .validate_session(valid_req)
+        .await
+        .unwrap()
+        .into_inner();
     assert!(valid_resp.is_valid);
     assert_eq!(valid_resp.username, "strict_user");
 }
@@ -599,28 +607,60 @@ async fn test_validate_session_subnet_mode() {
         session_token: token_v4.clone(),
         ip_address: "10.20.30.99".into(),
     });
-    assert!(service_v4.validate_session(same_v4).await.unwrap().into_inner().is_valid);
+    assert!(
+        service_v4
+            .validate_session(same_v4)
+            .await
+            .unwrap()
+            .into_inner()
+            .is_valid
+    );
 
     let diff_v4 = Request::new(SessionRequest {
         session_token: token_v4,
         ip_address: "10.20.31.40".into(),
     });
-    assert!(!service_v4.validate_session(diff_v4).await.unwrap().into_inner().is_valid);
+    assert!(
+        !service_v4
+            .validate_session(diff_v4)
+            .await
+            .unwrap()
+            .into_inner()
+            .is_valid
+    );
 
-    let (_, service_v6, token_v6) =
-        setup_session_service(SessionIpCheckMode::Subnet, "subnet_v6", "2001:db8:85a3:1::1").await;
+    let (_, service_v6, token_v6) = setup_session_service(
+        SessionIpCheckMode::Subnet,
+        "subnet_v6",
+        "2001:db8:85a3:1::1",
+    )
+    .await;
 
     let same_v6 = Request::new(SessionRequest {
         session_token: token_v6.clone(),
         ip_address: "2001:db8:85a3:1::abcd".into(),
     });
-    assert!(service_v6.validate_session(same_v6).await.unwrap().into_inner().is_valid);
+    assert!(
+        service_v6
+            .validate_session(same_v6)
+            .await
+            .unwrap()
+            .into_inner()
+            .is_valid
+    );
 
     let diff_v6 = Request::new(SessionRequest {
         session_token: token_v6,
         ip_address: "2001:db8:85a3:2::1".into(),
     });
-    assert!(!service_v6.validate_session(diff_v6).await.unwrap().into_inner().is_valid);
+    assert!(
+        !service_v6
+            .validate_session(diff_v6)
+            .await
+            .unwrap()
+            .into_inner()
+            .is_valid
+    );
 }
 
 #[tokio::test]
@@ -656,7 +696,11 @@ async fn test_validate_session_rejects_banned_user() {
 async fn test_validate_session_rejects_force_password_change() {
     let (repo, service, token) =
         setup_session_service(SessionIpCheckMode::Strict, "pw_reset_user", "127.0.0.1").await;
-    let user = repo.get_user_by_name("pw_reset_user").await.unwrap().unwrap();
+    let user = repo
+        .get_user_by_name("pw_reset_user")
+        .await
+        .unwrap()
+        .unwrap();
     repo.set_must_change_password(user.id, true).await.unwrap();
 
     let req = Request::new(SessionRequest {
