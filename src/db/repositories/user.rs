@@ -60,6 +60,10 @@ impl UserRepository {
             .await
     }
 
+    pub async fn get_user_by_id(&self, user_id: i64) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(user_id).one(&self.db).await
+    }
+
     pub async fn is_2fa_enabled(&self, user_id: i64) -> Result<bool, DbErr> {
         let user = Entity::find_by_id(user_id).one(&self.db).await?;
         Ok(user.map(|u| u.totp_secret.is_some()).unwrap_or(false))
