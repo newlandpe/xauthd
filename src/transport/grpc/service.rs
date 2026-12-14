@@ -150,12 +150,9 @@ impl AuthService for XAuthCoreService {
             Err(crate::services::auth_flow::AuthFlowError::Unauthenticated(msg)) => {
                 Err(Status::unauthenticated(msg))
             }
-            Err(crate::services::auth_flow::AuthFlowError::AccountLocked(msg)) => {
-                Ok(auth_error_response(
-                    AuthErrorCode::AuthErrorAccountLocked,
-                    msg,
-                ))
-            }
+            Err(crate::services::auth_flow::AuthFlowError::AccountLocked(msg)) => Ok(
+                auth_error_response(AuthErrorCode::AuthErrorAccountLocked, msg),
+            ),
             Err(crate::services::auth_flow::AuthFlowError::Internal(msg)) => {
                 Err(Status::internal(msg))
             }
