@@ -4,7 +4,9 @@ use common::{get_test_settings, setup_test_db};
 use sea_orm::{ActiveModelTrait, Set};
 use std::sync::Arc;
 use tonic::Request;
-use xauth_core::config::{AuthFlowSettings, SecuritySettings, SessionIpCheckMode, Settings};
+use xauth_core::config::{
+    AuthFlowSettings, RateLimitSettings, SecuritySettings, SessionIpCheckMode, Settings,
+};
 use xauth_core::db::UserRepository;
 use xauth_core::transport::grpc::XAuthCoreService;
 use xauth_core::xauth_v1::auth_service_server::AuthService;
@@ -163,6 +165,7 @@ async fn test_process_auth_step_password_incorrect() {
     let resp = service.process_auth_step(req).await.unwrap().into_inner();
     assert!(!resp.success);
     assert_eq!(resp.message, "Invalid password!");
+    assert_eq!(resp.error_code, AuthErrorCode::AuthErrorInvalidPassword as i32);
     assert!(!resp.flow_token.is_empty());
 }
 
@@ -306,6 +309,7 @@ async fn test_process_auth_step_register_user_exists() {
     let resp = service.process_auth_step(req).await.unwrap().into_inner();
     assert!(!resp.success);
     assert_eq!(resp.message, "User already exists!");
+    assert_eq!(resp.error_code, AuthErrorCode::AuthErrorUserAlreadyExists as i32);
 }
 
 #[tokio::test]
@@ -396,7 +400,143 @@ async fn test_process_auth_step_custom_step() {
 
     let resp = service.process_auth_step(req).await.unwrap().into_inner();
     assert!(resp.success);
+    assert_eq!(resp.error_code, AuthErrorCode::AuthErrorNone as i32);
     assert!(!resp.flow_token.is_empty());
+}
+
+#[tokio::test]
+async fn test_process_auth_step_custom_step_invalid() {
+    let db = setup_test_db().await;
+    let settings = Arc::new(Settings {
+        auth_flow: AuthFlowSettings {
+            login_chain: vec!["captcha".into(), "password".into()],
+            ..get_test_settings().auth_flow.clone()
+        },
+        ..get_test_settings().as_ref().clone()
+    });
+    let service = XAuthCoreService::new(
+        db,
+        settings.clone(),
+        std::sync::Arc::new(xauth_core::services::jwt::get_or_create_rsa_key(
+            &settings.jwt.rsa_private_key_path,
+        )),
+    )
+    .await;
+
+    let flow_token = xauth_core::services::jwt::generate_flow_token(
+        "player1",
+        "login",
+        0,
+        &settings.jwt.secret,
+        600,
+    )
+    .unwrap();
+
+    let req = Request::new(AuthStepRequest {
+        username: "player1".into(),
+        step_type: "wrong_step".into(),
+        input_data: "".into(),
+        ip_address: "127.0.0.1".into(),
+        flow_token,
+        server_id: "test_server".into(),
+    });
+
+    let resp = service.process_auth_step(req).await.unwrap().into_inner();
+    assert!(!resp.success);
+    assert_eq!(resp.error_code, AuthErrorCode::AuthErrorInvalidStep as i32);
+    assert!(!resp.flow_token.is_empty());
+}
+
+#[tokio::test]
+async fn test_process_auth_step_rate_limited_username() {
+    let db = setup_test_db().await;
+    let base = get_test_settings();
+    let settings = Arc::new(Settings {
+        rate_limit: RateLimitSettings {
+            enabled: true,
+            max_attempts_per_ip: 10,
+            max_attempts_per_username: 1,
+            window_seconds: 60,
+        },
+        ..base.as_ref().clone()
+    });
+    let service = XAuthCoreService::new(
+        db,
+        settings.clone(),
+        std::sync::Arc::new(xauth_core::services::jwt::get_or_create_rsa_key(
+            &settings.jwt.rsa_private_key_path,
+        )),
+    )
+    .await;
+
+    let req1 = Request::new(AuthStepRequest {
+        username: "rate_user".into(),
+        step_type: "init".into(),
+        input_data: "".into(),
+        ip_address: "127.0.0.1".into(),
+        flow_token: "".into(),
+        server_id: "test_server".into(),
+    });
+    let resp1 = service.process_auth_step(req1).await.unwrap().into_inner();
+    assert!(resp1.success);
+
+    let req2 = Request::new(AuthStepRequest {
+        username: "rate_user".into(),
+        step_type: "init".into(),
+        input_data: "".into(),
+        ip_address: "127.0.0.1".into(),
+        flow_token: "".into(),
+        server_id: "test_server".into(),
+    });
+    let resp2 = service.process_auth_step(req2).await.unwrap().into_inner();
+    assert!(!resp2.success);
+    assert_eq!(resp2.error_code, AuthErrorCode::AuthErrorRateLimitedUsername as i32);
+}
+
+#[tokio::test]
+async fn test_process_auth_step_rate_limited_ip() {
+    let db = setup_test_db().await;
+    let base = get_test_settings();
+    let settings = Arc::new(Settings {
+        rate_limit: RateLimitSettings {
+            enabled: true,
+            max_attempts_per_ip: 1,
+            max_attempts_per_username: 10,
+            window_seconds: 60,
+        },
+        ..base.as_ref().clone()
+    });
+    let service = XAuthCoreService::new(
+        db,
+        settings.clone(),
+        std::sync::Arc::new(xauth_core::services::jwt::get_or_create_rsa_key(
+            &settings.jwt.rsa_private_key_path,
+        )),
+    )
+    .await;
+
+    let req1 = Request::new(AuthStepRequest {
+        username: "ip_user_1".into(),
+        step_type: "init".into(),
+        input_data: "".into(),
+        ip_address: "10.0.0.5".into(),
+        flow_token: "".into(),
+        server_id: "test_server".into(),
+    });
+    let resp1 = service.process_auth_step(req1).await.unwrap().into_inner();
+    assert!(resp1.success);
+
+    let req2 = Request::new(AuthStepRequest {
+        username: "ip_user_2".into(),
+        step_type: "init".into(),
+        input_data: "".into(),
+        ip_address: "10.0.0.5".into(),
+        flow_token: "".into(),
+        server_id: "test_server".into(),
+    });
+    let resp2 = service.process_auth_step(req2).await.unwrap().into_inner();
+    assert!(!resp2.success);
+    assert_eq!(resp2.error_code, AuthErrorCode::AuthErrorRateLimitedIp as i32);
 }
 
 #[tokio::test]
