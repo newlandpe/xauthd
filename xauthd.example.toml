@@ -74,6 +74,9 @@ max_failed_attempts = 5
 # Time (in seconds) after which the failed attempts counter resets automatically.
 # Default: 900 (15 minutes).
 failed_attempts_reset_interval = 900
+# IP verification mode for session auto-login (ValidateSession).
+# Available modes: "strict" (exact IP match), "subnet" (/24 IPv4 or /64 IPv6), "off" (disabled).
+session_ip_check = "strict"
 
 [totp]
 # If true, the totp step in the login chain is enforced.
