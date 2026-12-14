@@ -165,7 +165,10 @@ async fn test_process_auth_step_password_incorrect() {
     let resp = service.process_auth_step(req).await.unwrap().into_inner();
     assert!(!resp.success);
     assert_eq!(resp.message, "Invalid password!");
-    assert_eq!(resp.error_code, AuthErrorCode::AuthErrorInvalidPassword as i32);
+    assert_eq!(
+        resp.error_code,
+        AuthErrorCode::AuthErrorInvalidPassword as i32
+    );
     assert!(!resp.flow_token.is_empty());
 }
 
@@ -216,7 +219,10 @@ async fn test_process_auth_step_password_locked_account() {
 
     let resp = service.process_auth_step(req).await.unwrap().into_inner();
     assert!(!resp.success);
-    assert_eq!(resp.error_code, AuthErrorCode::AuthErrorAccountLocked as i32);
+    assert_eq!(
+        resp.error_code,
+        AuthErrorCode::AuthErrorAccountLocked as i32
+    );
     assert!(resp.message.contains("locked"));
 }
 
@@ -309,7 +315,10 @@ async fn test_process_auth_step_register_user_exists() {
     let resp = service.process_auth_step(req).await.unwrap().into_inner();
     assert!(!resp.success);
     assert_eq!(resp.message, "User already exists!");
-    assert_eq!(resp.error_code, AuthErrorCode::AuthErrorUserAlreadyExists as i32);
+    assert_eq!(
+        resp.error_code,
+        AuthErrorCode::AuthErrorUserAlreadyExists as i32
+    );
 }
 
 #[tokio::test]
@@ -490,7 +499,10 @@ async fn test_process_auth_step_rate_limited_username() {
     });
     let resp2 = service.process_auth_step(req2).await.unwrap().into_inner();
     assert!(!resp2.success);
-    assert_eq!(resp2.error_code, AuthErrorCode::AuthErrorRateLimitedUsername as i32);
+    assert_eq!(
+        resp2.error_code,
+        AuthErrorCode::AuthErrorRateLimitedUsername as i32
+    );
 }
 
 #[tokio::test]
@@ -536,7 +548,10 @@ async fn test_process_auth_step_rate_limited_ip() {
     });
     let resp2 = service.process_auth_step(req2).await.unwrap().into_inner();
     assert!(!resp2.success);
-    assert_eq!(resp2.error_code, AuthErrorCode::AuthErrorRateLimitedIp as i32);
+    assert_eq!(
+        resp2.error_code,
+        AuthErrorCode::AuthErrorRateLimitedIp as i32
+    );
 }
 
 #[tokio::test]
