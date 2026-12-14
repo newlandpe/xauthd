@@ -22,18 +22,21 @@ pub async fn connect_server(
     let pending_requests = pending_scope_requests.clone();
 
     tokio::spawn(async move {
+        let mut local_tx = Some(tx);
         let mut registered_server_id = None;
         while let Ok(Some(event)) = in_stream.message().await {
             if event.r#type == EventType::ServerStart as i32 && registered_server_id.is_none() {
-                registered_server_id = Some(event.server_id.clone());
-                clients
-                    .write()
-                    .await
-                    .insert(event.server_id.clone(), tx.clone());
-                info!(
-                    "Registered streaming channel for server: {}",
-                    event.server_id
-                );
+                if let Some(sender) = local_tx.take() {
+                    registered_server_id = Some(event.server_id.clone());
+                    clients
+                        .write()
+                        .await
+                        .insert(event.server_id.clone(), sender);
+                    info!(
+                        "Registered streaming channel for server: {}",
+                        event.server_id
+                    );
+                }
             } else if event.r#type == EventType::ServerStop as i32 {
                 clients.write().await.remove(&event.server_id);
                 info!("Server stopped, unregistered channel: {}", event.server_id);
