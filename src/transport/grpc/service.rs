@@ -127,6 +127,7 @@ impl AuthService for XAuthCoreService {
                 session_token: result.session_token,
                 flow_token: result.flow_token,
                 action_payload: result.action_payload,
+                error_code: 0,
             })),
             Err(crate::services::auth_flow::AuthFlowError::Unauthenticated(msg)) => {
                 Err(Status::unauthenticated(msg))
@@ -150,6 +151,7 @@ impl AuthService for XAuthCoreService {
                 session_token: String::new(),
                 flow_token,
                 action_payload: String::new(),
+                error_code: 0,
             })),
         }
     }
