@@ -3236,9 +3236,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.4"
+version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
  "getrandom 0.4.3",
@@ -4225,7 +4225,7 @@ dependencies = [
  "log",
  "md-5",
  "memchr",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rust_decimal",
  "serde",
  "serde_json",
@@ -4666,7 +4666,7 @@ dependencies = [
  "base32",
  "constant_time_eq",
  "hmac 0.13.0",
- "rand 0.10.4",
+ "rand 0.10.5",
  "serde",
  "sha1",
  "sha2 0.11.3",
@@ -5244,7 +5244,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a358c597d618d815097eef95b04b6d79c26420e6748a587c5f7b6b9bbb3aa202"
 dependencies = [
  "image",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rusttype",
  "serde",
 ]
@@ -5264,7 +5264,7 @@ dependencies = [
  "jsonwebtoken",
  "minijinja",
  "prost",
- "rand 0.10.4",
+ "rand 0.10.5",
  "rand_core 0.6.4",
  "rsa",
  "sea-orm",
