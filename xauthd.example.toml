@@ -34,6 +34,8 @@ templates_dir = "./templates"
 # Files from this directory are served under the /static/ URL prefix.
 # Leave empty or remove if you prefer to use CDN links in your templates.
 public_dir = "./public"
+# Public base URL used in OIDC discovery (/.well-known/openid-configuration)
+issuer_url = "http://localhost:8080"
 
 [password_hashing]
 # Available algorithms: BCRYPT, ARGON2ID

@@ -90,6 +90,12 @@ pub struct AuthFlowSettings {
 pub struct WebSettings {
     pub templates_dir: String,
     pub public_dir: Option<String>,
+    #[serde(default = "default_issuer_url")]
+    pub issuer_url: String,
+}
+
+fn default_issuer_url() -> String {
+    "http://localhost:8080".to_string()
 }
 
 #[derive(Debug, Deserialize, Clone)]

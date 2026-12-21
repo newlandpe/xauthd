@@ -72,6 +72,7 @@ pub fn get_test_settings() -> Arc<Settings> {
         web: WebSettings {
             templates_dir: "templates".into(),
             public_dir: None,
+            issuer_url: "http://localhost:8080".into(),
         },
         totp: TotpSettings { required: false },
         rate_limit: xauth_core::config::RateLimitSettings {
