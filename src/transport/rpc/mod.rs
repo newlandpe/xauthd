@@ -124,11 +124,17 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
 
                 if event.r#type == EventType::ScopeDataResponse as i32 {
                     if let Ok(parsed) = serde_json::from_str::<Value>(&event.payload) {
-                        if let Some(req_id) = parsed["request_id"].as_str() {
-                            if let Some(sender) =
-                                core.pending_scope_requests.write().await.remove(req_id)
-                            {
-                                let _ = sender.send(event.payload.clone());
+                        let has_data = parsed
+                            .get("data")
+                            .and_then(Value::as_object)
+                            .is_some_and(|obj| !obj.is_empty());
+                        if has_data {
+                            if let Some(req_id) = parsed["request_id"].as_str() {
+                                if let Some(sender) =
+                                    core.pending_scope_requests.write().await.remove(req_id)
+                                {
+                                    let _ = sender.send(event.payload.clone());
+                                }
                             }
                         }
                     }
