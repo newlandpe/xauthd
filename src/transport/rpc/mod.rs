@@ -150,7 +150,10 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
 
     if let Some(id) = registered_server_id {
         core.clients.write().await.remove(&id);
-        info!("Unregistered NDJSON-RPC streaming channel for server: {}", id);
+        info!(
+            "Unregistered NDJSON-RPC streaming channel for server: {}",
+            id
+        );
     }
 
     drop(out_tx);
@@ -204,10 +207,7 @@ async fn dispatch_request(
     }
 }
 
-fn to_message<T: Serialize>(
-    id: u64,
-    result: Result<tonic::Response<T>, Status>,
-) -> ServerMessage {
+fn to_message<T: Serialize>(id: u64, result: Result<tonic::Response<T>, Status>) -> ServerMessage {
     match result {
         Ok(resp) => match serde_json::to_value(resp.into_inner()) {
             Ok(value) => ServerMessage::Result { id, result: value },

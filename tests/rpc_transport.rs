@@ -15,7 +15,9 @@ async fn send_json(stream: &mut tokio::net::tcp::OwnedWriteHalf, value: Value) {
     stream.flush().await.unwrap();
 }
 
-async fn read_json(lines: &mut tokio::io::Lines<BufReader<tokio::net::tcp::OwnedReadHalf>>) -> Value {
+async fn read_json(
+    lines: &mut tokio::io::Lines<BufReader<tokio::net::tcp::OwnedReadHalf>>,
+) -> Value {
     let line = lines.next_line().await.unwrap().unwrap();
     serde_json::from_str(&line).unwrap()
 }
@@ -74,7 +76,10 @@ async fn rpc_auth_flow_and_scope_round_trip() {
     .await;
     let init_resp = read_json(&mut lines).await;
     assert_eq!(init_resp["id"], 1);
-    let flow_token = init_resp["result"]["flow_token"].as_str().unwrap().to_string();
+    let flow_token = init_resp["result"]["flow_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert!(!flow_token.is_empty());
 
     send_json(
@@ -157,13 +162,7 @@ async fn rpc_auth_flow_and_scope_round_trip() {
         .write()
         .await
         .insert("req-42".to_string(), tx);
-    let sender = core
-        .clients
-        .read()
-        .await
-        .get("pmmp-test")
-        .unwrap()
-        .clone();
+    let sender = core.clients.read().await.get("pmmp-test").unwrap().clone();
     sender
         .send(Ok(CoreCommand {
             r#type: CommandType::FetchScopes as i32,
@@ -177,7 +176,8 @@ async fn rpc_auth_flow_and_scope_round_trip() {
     assert_eq!(cmd_msg["command"]["type"], CommandType::FetchScopes as i32);
     assert_eq!(cmd_msg["command"]["target_username"], "rpcuser");
 
-    let reply_payload = json!({"request_id": "req-42", "data": {"economy:balance": 250}}).to_string();
+    let reply_payload =
+        json!({"request_id": "req-42", "data": {"economy:balance": 250}}).to_string();
     send_json(
         &mut write_half,
         json!({
