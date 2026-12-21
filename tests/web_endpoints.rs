@@ -94,9 +94,14 @@ async fn test_token_post_authorization_code_success() {
     let repo = UserRepository::new(db.clone());
 
     repo.create_user("test_user", "hash").await.unwrap();
-    repo.create_oauth_client("my_client", "secret", "http://localhost/callback")
-        .await
-        .unwrap();
+    repo.create_oauth_client(
+        "Test Client",
+        "my_client",
+        "secret",
+        "http://localhost/callback",
+    )
+    .await
+    .unwrap();
 
     let verifier = "test_verifier_123456789012345678901234567890123456789012345678";
     let mut hasher = Sha256::new();
@@ -175,9 +180,14 @@ async fn test_token_post_authorization_code_invalid_code() {
     let settings = get_test_settings();
     let repo = UserRepository::new(db.clone());
     repo.create_user("test_user", "hash").await.unwrap();
-    repo.create_oauth_client("my_client", "secret", "http://localhost/callback")
-        .await
-        .unwrap();
+    repo.create_oauth_client(
+        "Test Client",
+        "my_client",
+        "secret",
+        "http://localhost/callback",
+    )
+    .await
+    .unwrap();
 
     let app = build_test_router(db, settings);
     let req = Request::builder()
@@ -202,9 +212,14 @@ async fn test_token_post_refresh_token_success() {
     let settings = get_test_settings();
     let repo = UserRepository::new(db.clone());
     repo.create_user("test_user", "hash").await.unwrap();
-    repo.create_oauth_client("my_client", "secret", "http://localhost/callback")
-        .await
-        .unwrap();
+    repo.create_oauth_client(
+        "Test Client",
+        "my_client",
+        "secret",
+        "http://localhost/callback",
+    )
+    .await
+    .unwrap();
 
     let refresh_token = xauth_core::services::jwt::generate_jwt(
         "test_user",
@@ -277,9 +292,14 @@ async fn test_token_post_refresh_token_invalid_grant() {
     let db = setup_test_db().await;
     let settings = get_test_settings();
     let repo = UserRepository::new(db.clone());
-    repo.create_oauth_client("my_client", "secret", "http://localhost/callback")
-        .await
-        .unwrap();
+    repo.create_oauth_client(
+        "Test Client",
+        "my_client",
+        "secret",
+        "http://localhost/callback",
+    )
+    .await
+    .unwrap();
 
     let app = build_test_router(db, settings);
     let req = Request::builder()
@@ -303,9 +323,14 @@ async fn test_token_post_unsupported_grant_type() {
     let db = setup_test_db().await;
     let settings = get_test_settings();
     let repo = UserRepository::new(db.clone());
-    repo.create_oauth_client("my_client", "secret", "http://localhost/callback")
-        .await
-        .unwrap();
+    repo.create_oauth_client(
+        "Test Client",
+        "my_client",
+        "secret",
+        "http://localhost/callback",
+    )
+    .await
+    .unwrap();
 
     let app = build_test_router(db, settings);
     let req = Request::builder()
@@ -330,9 +355,14 @@ async fn test_introspect_post_active() {
     let settings = get_test_settings();
     let repo = UserRepository::new(db.clone());
     repo.create_user("test_user", "hash").await.unwrap();
-    repo.create_oauth_client("my_client", "secret", "http://localhost/callback")
-        .await
-        .unwrap();
+    repo.create_oauth_client(
+        "Test Client",
+        "my_client",
+        "secret",
+        "http://localhost/callback",
+    )
+    .await
+    .unwrap();
 
     let token = xauth_core::services::jwt::generate_jwt(
         "test_user",
@@ -379,9 +409,14 @@ async fn test_introspect_post_inactive() {
     let db = setup_test_db().await;
     let settings = get_test_settings();
     let repo = UserRepository::new(db.clone());
-    repo.create_oauth_client("my_client", "secret", "http://localhost/callback")
-        .await
-        .unwrap();
+    repo.create_oauth_client(
+        "Test Client",
+        "my_client",
+        "secret",
+        "http://localhost/callback",
+    )
+    .await
+    .unwrap();
 
     let app = build_test_router(db, settings);
     let req = Request::builder()
@@ -427,9 +462,14 @@ async fn test_revoke_post_success() {
     let settings = get_test_settings();
     let repo = UserRepository::new(db.clone());
     repo.create_user("test_user", "hash").await.unwrap();
-    repo.create_oauth_client("my_client", "secret", "http://localhost/callback")
-        .await
-        .unwrap();
+    repo.create_oauth_client(
+        "Test Client",
+        "my_client",
+        "secret",
+        "http://localhost/callback",
+    )
+    .await
+    .unwrap();
     let user = repo.get_user_by_name("test_user").await.unwrap().unwrap();
 
     let token = xauth_core::services::jwt::generate_jwt(

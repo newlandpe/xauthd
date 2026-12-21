@@ -62,7 +62,7 @@ pub async fn run(
             let client_id = URL_SAFE_NO_PAD.encode(id_bytes);
             let client_secret = URL_SAFE_NO_PAD.encode(secret_bytes);
 
-            repo.create_oauth_client(&client_id, &client_secret, redirect_uri)
+            repo.create_oauth_client(name, &client_id, &client_secret, redirect_uri)
                 .await?;
 
             println!("OAuth2 Client '{}' created successfully!", name);

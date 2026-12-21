@@ -835,9 +835,14 @@ async fn test_generate_oauth_token() {
     let settings = get_test_settings();
     let repo = UserRepository::new(db.clone());
 
-    repo.create_oauth_client("my_client", "my_secret", "http://localhost/callback")
-        .await
-        .unwrap();
+    repo.create_oauth_client(
+        "Test Client",
+        "my_client",
+        "my_secret",
+        "http://localhost/callback",
+    )
+    .await
+    .unwrap();
     repo.create_user("oauth_user2", "hash").await.unwrap();
 
     let sub = serde_json::to_string(&serde_json::json!({
@@ -908,9 +913,14 @@ async fn test_generate_o_auth_token_invalid_code() {
     let settings = get_test_settings();
     let repo = UserRepository::new(db.clone());
 
-    repo.create_oauth_client("my_client2", "my_secret2", "http://localhost/callback")
-        .await
-        .unwrap();
+    repo.create_oauth_client(
+        "Test Client",
+        "my_client2",
+        "my_secret2",
+        "http://localhost/callback",
+    )
+    .await
+    .unwrap();
 
     let service = XAuthCoreService::new(
         db,
@@ -939,7 +949,7 @@ async fn test_revoke_oauth_token() {
     let settings = get_test_settings();
     let repo = UserRepository::new(db.clone());
 
-    repo.create_oauth_client("client1", "secret1", "http://localhost")
+    repo.create_oauth_client("Test Client", "client1", "secret1", "http://localhost")
         .await
         .unwrap();
     repo.create_user("oauth_user", "hash").await.unwrap();

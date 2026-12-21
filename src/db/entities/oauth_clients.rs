@@ -7,6 +7,7 @@ pub struct Model {
     pub id: i64,
     #[sea_orm(unique)]
     pub client_id: String,
+    pub name: String,
     pub client_secret: String,
     pub redirect_uris: String,
     pub allowed_scopes: Option<String>,

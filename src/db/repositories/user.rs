@@ -187,12 +187,13 @@ impl UserRepository {
 
     pub async fn create_oauth_client(
         &self,
+        name: &str,
         client_id: &str,
         client_secret: &str,
         redirect_uris: &str,
     ) -> Result<(), DbErr> {
         self.oauth_clients
-            .create(client_id, client_secret, redirect_uris)
+            .create(name, client_id, client_secret, redirect_uris)
             .await
     }
 

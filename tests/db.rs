@@ -39,9 +39,14 @@ async fn test_validate_oauth_client() {
     let db = setup_test_db().await;
     let repo = UserRepository::new(db);
 
-    repo.create_oauth_client("client_123", "secret_456", "http://localhost/callback")
-        .await
-        .unwrap();
+    repo.create_oauth_client(
+        "Test Client",
+        "client_123",
+        "secret_456",
+        "http://localhost/callback",
+    )
+    .await
+    .unwrap();
 
     let is_valid = repo
         .validate_oauth_client("client_123", "secret_456")
@@ -69,7 +74,12 @@ async fn test_create_and_get_oauth_client() {
 
     // Test creating client
     let result = repo
-        .create_oauth_client("client_123", "secret_456", "http://localhost/callback")
+        .create_oauth_client(
+            "Test Client",
+            "client_123",
+            "secret_456",
+            "http://localhost/callback",
+        )
         .await;
     assert!(result.is_ok(), "Failed to create OAuth client");
 
@@ -158,7 +168,7 @@ async fn test_oauth_token_management() {
     repo.create_user("oauth_user", "hash").await.unwrap();
     let user = repo.get_user_by_name("oauth_user").await.unwrap().unwrap();
 
-    repo.create_oauth_client("client1", "secret", "url")
+    repo.create_oauth_client("Test Client", "client1", "secret", "url")
         .await
         .unwrap();
 

@@ -28,11 +28,13 @@ impl OAuthClientRepository {
 
     pub async fn create(
         &self,
+        name: &str,
         client_id: &str,
         client_secret: &str,
         redirect_uris: &str,
     ) -> Result<(), DbErr> {
         let new_client = ActiveModel {
+            name: Set(name.to_owned()),
             client_id: Set(client_id.to_owned()),
             client_secret: Set(client_secret.to_owned()),
             redirect_uris: Set(redirect_uris.to_owned()),
