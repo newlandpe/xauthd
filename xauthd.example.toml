@@ -12,7 +12,7 @@ url = "sqlite://data.sqlite?mode=rwc"
 [redis]
 # If enabled, xauthd switches to Cluster Mode for horizontal scalability.
 # This uses Redis Pub/Sub as a MessageBus to synchronize bidirectional
-# gRPC streaming connections (like KICK_PLAYER commands) across all running instances.
+# NDJSON-RPC streaming connections (like KICK_PLAYER commands) across all running instances.
 # Leave disabled if you are only running a single instance of xauthd.
 enabled = false
 # The connection string for the Redis server.
@@ -20,9 +20,7 @@ enabled = false
 url = "redis://127.0.0.1:6379/"
 
 [network]
-# Address and port for the gRPC daemon (backend communication)
-grpc_address = "0.0.0.0:50051"
-# Address and port for the NDJSON-RPC TCP daemon (lightweight backend communication)
+# Address and port for the NDJSON-RPC TCP daemon (backend communication)
 rpc_address = "0.0.0.0:50052"
 # Address and port for the Web HTTP server (OAuth2, OIDC, web dashboard)
 web_address = "0.0.0.0:8080"
@@ -94,7 +92,7 @@ login_chain = ["password", "totp"]
 max_attempts_per_step = 3
 
 [rate_limit]
-# Enable IP-based rate limiting on sensitive endpoints (login, register, grpc auth)
+# Enable IP-based rate limiting on sensitive endpoints (login, register, rpc auth)
 enabled = true
 # Maximum number of authentication attempts allowed per IP address within the time window.
 max_attempts_per_ip = 10

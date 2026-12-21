@@ -4,7 +4,7 @@ WORKDIR /usr/src/xauthd
 COPY . .
 
 # Install dependencies if needed (e.g. for SQLite/OpenSSL)
-RUN apt-get update && apt-get install -y pkg-config libssl-dev protobuf-compiler
+RUN apt-get update && apt-get install -y pkg-config libssl-dev
 
 # Build the release binary
 RUN cargo build --release
@@ -19,6 +19,6 @@ COPY --from=builder /usr/src/xauthd/target/release/xauth-core /app/xauth-core
 COPY --from=builder /usr/src/xauthd/xauthd.example.toml /app/xauthd.toml
 COPY --from=builder /usr/src/xauthd/templates /app/templates
 
-EXPOSE 50051 8080
+EXPOSE 50052 8080
 
 CMD ["./xauth-core", "start"]
