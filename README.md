@@ -198,7 +198,9 @@ Two templates are required:
 | Variable | Type | Description |
 |----------|------|-------------|
 | `{{ client_id }}` | string | The requesting application's ID. |
+| `{{ client_name }}` | string | The requesting application's display name. |
 | `{{ redirect_uri }}` | string | Callback URL after auth. |
+| `{{ scope }}` | string | Space-separated list of requested scopes. |
 | `{{ state }}` | string | CSRF / state parameter. |
 | `{{ code_challenge }}` | string | PKCE code challenge. |
 | `{{ code_challenge_method }}` | string | `S256` or `plain`. |
@@ -210,10 +212,12 @@ Two templates are required:
 | Variable | Type | Description |
 |----------|------|-------------|
 | `{{ client_id }}` | string | The requesting application's ID. |
+| `{{ client_name }}` | string | The requesting application's display name. |
 | `{{ redirect_uri }}` | string | Callback URL after consent. |
 | `{{ state }}` | string | CSRF / state parameter. |
 | `{{ username }}` | string | Authenticated player's username. |
-| `{{ scopes_list }}` | string | Space-separated list of requested scopes. |
+| `{{ scope }}` | string | Space-separated list of requested scopes (hidden form field). |
+| `{{ scopes_list }}` | string | Comma-separated list of requested scopes for display. |
 | `{{ code_challenge }}` | string | PKCE code challenge. |
 | `{{ code_challenge_method }}` | string | `S256` or `plain`. |
 | `{{ nonce }}` | string | OIDC nonce. |
