@@ -213,21 +213,21 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
                             id, conn_id
                         );
                     }
-                } else if event.r#type == EventType::ServerStop as i32 {
-                    if registered_server_id.as_deref() == Some(event.server_id.as_str()) {
-                        let mut clients = core.clients.write().await;
-                        if clients
-                            .get(&event.server_id)
-                            .is_some_and(|entry| entry.conn_id == conn_id)
-                        {
-                            clients.remove(&event.server_id);
-                        }
-                        registered_server_id = None;
-                        info!(
-                            "Server stopped, unregistered NDJSON-RPC channel: {} (conn {})",
-                            event.server_id, conn_id
-                        );
+                } else if event.r#type == EventType::ServerStop as i32
+                    && registered_server_id.as_deref() == Some(event.server_id.as_str())
+                {
+                    let mut clients = core.clients.write().await;
+                    if clients
+                        .get(&event.server_id)
+                        .is_some_and(|entry| entry.conn_id == conn_id)
+                    {
+                        clients.remove(&event.server_id);
                     }
+                    registered_server_id = None;
+                    info!(
+                        "Server stopped, unregistered NDJSON-RPC channel: {} (conn {})",
+                        event.server_id, conn_id
+                    );
                 }
 
                 if event.r#type == EventType::ScopeDataResponse as i32 {
