@@ -1,7 +1,8 @@
 use crate::db::UserRepository;
-use crate::protocol::{ClientEntry, CommandType, CoreCommand};
+use crate::protocol::{ClientEntry, CommandType, CoreCommand, PendingScopeRequest};
 use crate::transport::web::state::AppState;
 use axum::{extract::State, response::IntoResponse, Json};
+use std::collections::HashSet;
 use tokio::sync::oneshot;
 
 pub async fn user_get(
@@ -59,13 +60,25 @@ pub async fn user_get(
                                     payload,
                                 };
 
-                                let (tx, rx) = oneshot::channel::<String>();
+                                let (tx, rx) = oneshot::channel::<
+                                    serde_json::Map<String, serde_json::Value>,
+                                >();
+                                let pending = PendingScopeRequest {
+                                    requested_scopes: custom_scopes
+                                        .iter()
+                                        .map(|s| (*s).to_owned())
+                                        .collect(),
+                                    expected_servers: clients_guard.keys().cloned().collect(),
+                                    responded_servers: HashSet::new(),
+                                    merged_data: serde_json::Map::new(),
+                                    notify: Some(tx),
+                                };
 
                                 state
                                     .pending_scope_requests
                                     .write()
                                     .await
-                                    .insert(request_id.clone(), tx);
+                                    .insert(request_id.clone(), pending);
 
                                 // Broadcast to all connected Minecraft servers
                                 for entry in clients_guard.values() {
@@ -74,27 +87,20 @@ pub async fn user_get(
 
                                 drop(clients_guard); // Release lock before waiting
 
-                                // Wait for the first Minecraft server to reply (timeout 3s)
-                                if let Ok(Ok(payload_str)) =
+                                // Wait until all scopes/servers complete or 3s timeout expires
+                                if let Ok(Ok(data_obj)) =
                                     tokio::time::timeout(std::time::Duration::from_secs(3), rx)
                                         .await
                                 {
-                                    if let Ok(parsed) =
-                                        serde_json::from_str::<serde_json::Value>(&payload_str)
-                                    {
-                                        if let Some(data_obj) =
-                                            parsed.get("data").and_then(|d| d.as_object())
-                                        {
-                                            custom_data = data_obj.clone();
-                                        }
-                                    }
-                                }
-                                // Cleanup if timed out
-                                state
+                                    custom_data = data_obj;
+                                } else if let Some(pending) = state
                                     .pending_scope_requests
                                     .write()
                                     .await
-                                    .remove(&request_id);
+                                    .remove(&request_id)
+                                {
+                                    custom_data = pending.merged_data;
+                                }
                             }
                         }
 

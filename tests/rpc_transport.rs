@@ -1,11 +1,12 @@
 mod common;
 
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
-use xauth_core::protocol::{CommandType, CoreCommand, EventType};
+use xauth_core::protocol::{CommandType, CoreCommand, EventType, PendingScopeRequest};
 use xauth_core::transport::rpc::XAuthCoreService;
 
 async fn send_json(stream: &mut tokio::net::tcp::OwnedWriteHalf, value: Value) {
@@ -157,11 +158,20 @@ async fn rpc_auth_flow_and_scope_round_trip() {
     assert_eq!(end_resp["result"]["success"], true);
 
     // 3. Push FETCH_SCOPES and reply SCOPE_DATA_RESPONSE
-    let (tx, rx) = oneshot::channel::<String>();
-    core.pending_scope_requests
-        .write()
-        .await
-        .insert("req-42".to_string(), tx);
+    let (tx, rx) = oneshot::channel::<serde_json::Map<String, Value>>();
+    core.pending_scope_requests.write().await.insert(
+        "req-42".to_string(),
+        PendingScopeRequest {
+            requested_scopes: ["economy:balance"].into_iter().map(String::from).collect(),
+            expected_servers: ["pmmp-test", "pmmp-other"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            responded_servers: HashSet::new(),
+            merged_data: serde_json::Map::new(),
+            notify: Some(tx),
+        },
+    );
     let sender = core
         .clients
         .read()
@@ -183,7 +193,7 @@ async fn rpc_auth_flow_and_scope_round_trip() {
     assert_eq!(cmd_msg["command"]["type"], CommandType::FetchScopes as i32);
     assert_eq!(cmd_msg["command"]["target_username"], "rpcuser");
 
-    // Empty SCOPE_DATA_RESPONSE must be ignored so another server can still answer
+    // Empty SCOPE_DATA_RESPONSE from one of two expected servers must keep waiting for the other server
     let empty_reply = json!({"request_id": "req-42", "data": {}}).to_string();
     send_json(
         &mut write_half,
@@ -219,12 +229,11 @@ async fn rpc_auth_flow_and_scope_round_trip() {
     )
     .await;
 
-    let scope_result = tokio::time::timeout(std::time::Duration::from_secs(2), rx)
+    let scope_data = tokio::time::timeout(std::time::Duration::from_secs(2), rx)
         .await
         .unwrap()
         .unwrap();
-    let scope_json: Value = serde_json::from_str(&scope_result).unwrap();
-    assert_eq!(scope_json["data"]["economy:balance"], 250);
+    assert_eq!(scope_data["economy:balance"], 250);
 
     // 4. SERVER_STOP unregisters channel
     send_json(

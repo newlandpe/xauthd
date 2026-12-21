@@ -232,17 +232,54 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
 
                 if event.r#type == EventType::ScopeDataResponse as i32 {
                     if let Ok(parsed) = serde_json::from_str::<Value>(&event.payload) {
-                        let has_data = parsed
-                            .get("data")
-                            .and_then(Value::as_object)
-                            .is_some_and(|obj| !obj.is_empty());
-                        if has_data {
-                            if let Some(req_id) = parsed["request_id"].as_str() {
-                                if let Some(sender) =
-                                    core.pending_scope_requests.write().await.remove(req_id)
-                                {
-                                    let _ = sender.send(event.payload.clone());
+                        if let Some(req_id) = parsed.get("request_id").and_then(Value::as_str) {
+                            let responder = registered_server_id
+                                .as_deref()
+                                .unwrap_or(event.server_id.as_str())
+                                .to_owned();
+                            let completed_notify = {
+                                let mut pending_map = core.pending_scope_requests.write().await;
+                                if let Some(pending) = pending_map.get_mut(req_id) {
+                                    if let Some(data_obj) =
+                                        parsed.get("data").and_then(Value::as_object)
+                                    {
+                                        for (key, value) in data_obj {
+                                            if !value.is_null() {
+                                                pending
+                                                    .merged_data
+                                                    .entry(key.clone())
+                                                    .or_insert_with(|| value.clone());
+                                            }
+                                        }
+                                    }
+
+                                    pending.responded_servers.insert(responder);
+
+                                    let all_scopes_resolved = !pending.requested_scopes.is_empty()
+                                        && pending
+                                            .requested_scopes
+                                            .iter()
+                                            .all(|scope| pending.merged_data.contains_key(scope));
+                                    let all_servers_replied = !pending.expected_servers.is_empty()
+                                        && pending
+                                            .expected_servers
+                                            .iter()
+                                            .all(|srv| pending.responded_servers.contains(srv));
+
+                                    if all_scopes_resolved || all_servers_replied {
+                                        pending_map.remove(req_id).and_then(|mut entry| {
+                                            entry.notify.take().map(|tx| (tx, entry.merged_data))
+                                        })
+                                    } else {
+                                        None
+                                    }
+                                } else {
+                                    None
                                 }
+                            };
+
+                            if let Some((tx, merged_data)) = completed_notify {
+                                let _ = tx.send(merged_data);
                             }
                         }
                     }

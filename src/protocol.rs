@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot, RwLock};
 
@@ -12,7 +12,17 @@ pub struct ClientEntry {
 }
 
 pub type ClientMap = Arc<RwLock<HashMap<String, ClientEntry>>>;
-pub type PendingScopeMap = Arc<RwLock<HashMap<String, oneshot::Sender<String>>>>;
+
+#[derive(Debug)]
+pub struct PendingScopeRequest {
+    pub requested_scopes: HashSet<String>,
+    pub expected_servers: HashSet<String>,
+    pub responded_servers: HashSet<String>,
+    pub merged_data: serde_json::Map<String, serde_json::Value>,
+    pub notify: Option<oneshot::Sender<serde_json::Map<String, serde_json::Value>>>,
+}
+
+pub type PendingScopeMap = Arc<RwLock<HashMap<String, PendingScopeRequest>>>;
 
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     let mut diff = a.len() ^ b.len();
