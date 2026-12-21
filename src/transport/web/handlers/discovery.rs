@@ -5,8 +5,8 @@ pub async fn jwks_get(State(state): State<AppState>) -> impl IntoResponse {
     Json(crate::services::jwt::get_jwks(&state.rsa_key))
 }
 
-pub async fn discovery_get() -> impl IntoResponse {
-    let base_url = "http://localhost:8080";
+pub async fn discovery_get(State(state): State<AppState>) -> impl IntoResponse {
+    let base_url = state.settings.web.issuer_url.trim_end_matches('/');
     Json(serde_json::json!({
         "issuer": base_url,
         "authorization_endpoint": format!("{}/authorize", base_url),
