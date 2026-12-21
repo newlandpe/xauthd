@@ -43,39 +43,38 @@ pub async fn user_get(
                                     .unwrap()
                                     .as_millis()
                             );
-                            let (tx, rx) = oneshot::channel::<String>();
-
-                            state
-                                .pending_scope_requests
-                                .write()
-                                .await
-                                .insert(request_id.clone(), tx);
-
-                            let payload = serde_json::json!({
-                                "request_id": request_id,
-                                "scopes": custom_scopes
-                            })
-                            .to_string();
-
-                            let cmd = CoreCommand {
-                                r#type: CommandType::FetchScopes as i32,
-                                target_username: claims.sub.clone(),
-                                payload,
-                            };
-
                             let clients_guard: tokio::sync::RwLockReadGuard<
                                 std::collections::HashMap<String, ClientSender>,
                             > = state.grpc_clients.read().await;
 
-                            // Broadcast to all connected Minecraft servers
-                            for client in clients_guard.values() {
-                                let _ = client.send(Ok(cmd.clone())).await;
-                            }
+                            if !clients_guard.is_empty() {
+                                let payload = serde_json::json!({
+                                    "request_id": request_id,
+                                    "scopes": custom_scopes
+                                })
+                                .to_string();
 
-                            let has_clients = !clients_guard.is_empty();
-                            drop(clients_guard); // Release lock before waiting
+                                let cmd = CoreCommand {
+                                    r#type: CommandType::FetchScopes as i32,
+                                    target_username: claims.sub.clone(),
+                                    payload,
+                                };
 
-                            if has_clients {
+                                let (tx, rx) = oneshot::channel::<String>();
+
+                                state
+                                    .pending_scope_requests
+                                    .write()
+                                    .await
+                                    .insert(request_id.clone(), tx);
+
+                                // Broadcast to all connected Minecraft servers
+                                for client in clients_guard.values() {
+                                    let _ = client.send(Ok(cmd.clone())).await;
+                                }
+
+                                drop(clients_guard); // Release lock before waiting
+
                                 // Wait for the first Minecraft server to reply (timeout 3s)
                                 if let Ok(Ok(payload_str)) =
                                     tokio::time::timeout(std::time::Duration::from_secs(3), rx)
