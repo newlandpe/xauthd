@@ -1,7 +1,16 @@
 use sea_orm::entity::prelude::*;
 use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
+use sha2::{Digest, Sha256};
 
 use crate::db::entities::oauth_clients::{ActiveModel, Column, Entity, Model};
+use crate::protocol::constant_time_eq;
+
+const SECRET_HASH_PREFIX: &str = "sha256:";
+
+fn hash_client_secret(secret: &str) -> String {
+    let digest = Sha256::digest(secret.as_bytes());
+    format!("{}{:x}", SECRET_HASH_PREFIX, digest)
+}
 
 pub struct OAuthClientRepository {
     db: DatabaseConnection,
@@ -21,7 +30,17 @@ impl OAuthClientRepository {
 
     pub async fn validate(&self, client_id: &str, client_secret: &str) -> Result<bool, DbErr> {
         match self.get(client_id).await? {
-            Some(c) => Ok(c.client_secret == client_secret),
+            Some(c) if c.client_secret.starts_with(SECRET_HASH_PREFIX) => {
+                let candidate = hash_client_secret(client_secret);
+                Ok(constant_time_eq(
+                    c.client_secret.as_bytes(),
+                    candidate.as_bytes(),
+                ))
+            }
+            Some(c) => Ok(constant_time_eq(
+                c.client_secret.as_bytes(),
+                client_secret.as_bytes(),
+            )),
             None => Ok(false),
         }
     }
@@ -36,7 +55,7 @@ impl OAuthClientRepository {
         let new_client = ActiveModel {
             name: Set(name.to_owned()),
             client_id: Set(client_id.to_owned()),
-            client_secret: Set(client_secret.to_owned()),
+            client_secret: Set(hash_client_secret(client_secret)),
             redirect_uris: Set(redirect_uris.to_owned()),
             ..Default::default()
         };

@@ -89,7 +89,8 @@ async fn test_create_and_get_oauth_client() {
 
     let client = client.unwrap();
     assert_eq!(client.client_id, "client_123");
-    assert_eq!(client.client_secret, "secret_456");
+    assert_ne!(client.client_secret, "secret_456");
+    assert!(client.client_secret.starts_with("sha256:"));
     assert_eq!(client.redirect_uris, "http://localhost/callback");
 }
 
