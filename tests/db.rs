@@ -192,3 +192,28 @@ async fn test_oauth_token_management() {
     repo.delete_oauth_token("access_1").await.unwrap();
     assert!(repo.get_oauth_token("access_1").await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn test_username_case_insensitive_lookup_and_uniqueness() {
+    let db = setup_test_db().await;
+    let repo = UserRepository::new(db);
+
+    let created_id = repo.create_user("readySergiy2007", "hash").await.unwrap();
+
+    for variant in ["readysergiy2007", "READYSERGIY2007", "readySergiy2007"] {
+        let found = repo
+            .get_user_by_name(variant)
+            .await
+            .unwrap()
+            .expect("user should be found regardless of casing");
+        assert_eq!(found.id, created_id);
+        assert_eq!(found.username, "readySergiy2007");
+    }
+
+    assert!(
+        repo.create_user("readysergiy2007", "other_hash")
+            .await
+            .is_err(),
+        "case-variant duplicate username should be rejected"
+    );
+}
