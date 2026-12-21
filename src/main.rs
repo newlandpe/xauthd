@@ -67,6 +67,16 @@ async fn async_main(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let pending_scopes = core_service.pending_scope_requests.clone();
 
             let rpc_listener = tokio::net::TcpListener::bind(&settings.network.rpc_address).await?;
+            if let Ok(local_addr) = rpc_listener.local_addr() {
+                if !local_addr.ip().is_loopback()
+                    && settings.network.effective_rpc_secret().is_none()
+                {
+                    tracing::warn!(
+                        "SECURITY WARNING: NDJSON-RPC is listening on non-loopback address {} without network.rpc_secret configured. Set network.rpc_secret or bind to 127.0.0.1.",
+                        local_addr
+                    );
+                }
+            }
             info!(
                 "XAuth Core NDJSON-RPC listening on {}",
                 settings.network.rpc_address

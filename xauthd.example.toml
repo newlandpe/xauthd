@@ -21,7 +21,7 @@ url = "redis://127.0.0.1:6379/"
 
 [network]
 # Address and port for the NDJSON-RPC TCP daemon (backend communication)
-rpc_address = "0.0.0.0:50052"
+rpc_address = "127.0.0.1:50052"
 # Optional shared secret required from NDJSON-RPC clients during SERVER_START or Authenticate.
 # Leave empty only when rpc_address is bound to a trusted loopback interface (127.0.0.1).
 rpc_secret = ""

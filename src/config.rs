@@ -33,7 +33,7 @@ impl NetworkSettings {
 }
 
 fn default_rpc_address() -> String {
-    "0.0.0.0:50052".to_string()
+    "127.0.0.1:50052".to_string()
 }
 
 #[derive(Debug, Deserialize, Clone)]
