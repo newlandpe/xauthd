@@ -176,6 +176,27 @@ async fn rpc_auth_flow_and_scope_round_trip() {
     assert_eq!(cmd_msg["command"]["type"], CommandType::FetchScopes as i32);
     assert_eq!(cmd_msg["command"]["target_username"], "rpcuser");
 
+    // Empty SCOPE_DATA_RESPONSE must be ignored so another server can still answer
+    let empty_reply = json!({"request_id": "req-42", "data": {}}).to_string();
+    send_json(
+        &mut write_half,
+        json!({
+            "event": {
+                "server_id": "pmmp-test",
+                "type": EventType::ScopeDataResponse as i32,
+                "username": "rpcuser",
+                "payload": empty_reply
+            }
+        }),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(core
+        .pending_scope_requests
+        .read()
+        .await
+        .contains_key("req-42"));
+
     let reply_payload =
         json!({"request_id": "req-42", "data": {"economy:balance": 250}}).to_string();
     send_json(
