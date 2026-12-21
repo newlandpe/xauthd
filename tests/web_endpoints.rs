@@ -65,7 +65,52 @@ async fn test_discovery_get() {
     let body = to_bytes(resp.into_body(), 4096).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["issuer"], "http://localhost:8080");
+    assert_eq!(
+        json["authorization_endpoint"],
+        "http://localhost:8080/authorize"
+    );
     assert_eq!(json["token_endpoint"], "http://localhost:8080/token");
+    assert_eq!(json["userinfo_endpoint"], "http://localhost:8080/user");
+    assert_eq!(
+        json["introspection_endpoint"],
+        "http://localhost:8080/introspect"
+    );
+    assert_eq!(json["revocation_endpoint"], "http://localhost:8080/revoke");
+    assert_eq!(json["jwks_uri"], "http://localhost:8080/jwks");
+}
+
+#[tokio::test]
+async fn test_discovery_uses_configured_issuer_url() {
+    let db = setup_test_db().await;
+    let mut settings = (*get_test_settings()).clone();
+    settings.web.issuer_url = "https://auth.example.com/".to_string();
+    let app = build_test_router(db, Arc::new(settings));
+    let req = Request::builder()
+        .method("GET")
+        .uri("/.well-known/openid-configuration")
+        .body(Body::empty())
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = to_bytes(resp.into_body(), 4096).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["issuer"], "https://auth.example.com");
+    assert_eq!(
+        json["authorization_endpoint"],
+        "https://auth.example.com/authorize"
+    );
+    assert_eq!(json["token_endpoint"], "https://auth.example.com/token");
+    assert_eq!(json["userinfo_endpoint"], "https://auth.example.com/user");
+    assert_eq!(
+        json["introspection_endpoint"],
+        "https://auth.example.com/introspect"
+    );
+    assert_eq!(
+        json["revocation_endpoint"],
+        "https://auth.example.com/revoke"
+    );
+    assert_eq!(json["jwks_uri"], "https://auth.example.com/jwks");
 }
 
 #[tokio::test]
