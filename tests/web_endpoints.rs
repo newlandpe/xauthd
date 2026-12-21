@@ -574,3 +574,81 @@ async fn test_user_get_missing_token() {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["error"], "invalid_token");
 }
+
+#[tokio::test]
+async fn test_authorize_rejects_unknown_client() {
+    let db = setup_test_db().await;
+    let settings = get_test_settings();
+    let app = build_test_router(db, settings);
+    let req = Request::builder()
+        .method("GET")
+        .uri("/authorize?client_id=unknown&redirect_uri=http://localhost/callback&scope=openid+profile&nonce=abc")
+        .body(Body::empty())
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn test_authorize_rejects_mismatched_redirect_uri() {
+    let db = setup_test_db().await;
+    let settings = get_test_settings();
+    let repo = UserRepository::new(db.clone());
+    repo.create_oauth_client(
+        "My Awesome App",
+        "client_abc",
+        "secret",
+        "http://localhost/callback",
+    )
+    .await
+    .unwrap();
+
+    let app = build_test_router(db, settings);
+    let req = Request::builder()
+        .method("GET")
+        .uri("/authorize?client_id=client_abc&redirect_uri=http://evil.example/cb&scope=openid&nonce=abc")
+        .body(Body::empty())
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn test_authorize_renders_client_name() {
+    use sea_orm::{ActiveModelTrait, Set};
+
+    let db = setup_test_db().await;
+    let settings = get_test_settings();
+    let repo = UserRepository::new(db.clone());
+    repo.create_oauth_client(
+        "My Awesome App",
+        "client_abc",
+        "secret",
+        "http://localhost/callback",
+    )
+    .await
+    .unwrap();
+    let client = repo.get_oauth_client("client_abc").await.unwrap().unwrap();
+    let mut active: xauth_core::db::entities::oauth_clients::ActiveModel = client.into();
+    active.allowed_scopes = Set(Some("openid profile".to_string()));
+    active.update(&db).await.unwrap();
+
+    let app = build_test_router(db, settings);
+    let req = Request::builder()
+        .method("GET")
+        .uri("/authorize?client_id=client_abc&redirect_uri=http://localhost/callback&scope=openid+profile&nonce=abc")
+        .body(Body::empty())
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = to_bytes(resp.into_body(), 65536).await.unwrap();
+    let html = String::from_utf8(body.to_vec()).unwrap();
+    assert!(
+        html.contains("Authorize &quot;My Awesome App&quot;")
+            || html.contains("Authorize \"My Awesome App\"")
+    );
+    assert!(html.contains("name=\"client_id\" value=\"client_abc\""));
+}
