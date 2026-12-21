@@ -3,7 +3,7 @@ pub mod handlers;
 pub mod state;
 pub mod templates;
 
-use crate::transport::grpc::{ClientSender, PendingScopeMap};
+use crate::protocol::{ClientSender, PendingScopeMap};
 use axum::{
     routing::{get, post},
     Router,
@@ -28,7 +28,7 @@ use state::AppStateInner;
 pub fn router(
     db: DatabaseConnection,
     settings: Arc<crate::config::Settings>,
-    grpc_clients: Arc<RwLock<HashMap<String, ClientSender>>>,
+    rpc_clients: Arc<RwLock<HashMap<String, ClientSender>>>,
     pending_scope_requests: PendingScopeMap,
 ) -> Router {
     let templates_dir = &settings.web.templates_dir;
@@ -47,7 +47,7 @@ pub fn router(
         templates_dir: settings.web.templates_dir.clone(),
         settings,
         rsa_key,
-        grpc_clients,
+        rpc_clients,
         pending_scope_requests,
         rate_limiter,
     });

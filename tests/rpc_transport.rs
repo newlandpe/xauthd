@@ -5,8 +5,8 @@ use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
-use xauth_core::transport::grpc::XAuthCoreService;
-use xauth_core::xauth_v1::{core_command::CommandType, plugin_event::EventType, CoreCommand};
+use xauth_core::protocol::{CommandType, CoreCommand, EventType};
+use xauth_core::transport::rpc::XAuthCoreService;
 
 async fn send_json(stream: &mut tokio::net::tcp::OwnedWriteHalf, value: Value) {
     let mut line = serde_json::to_string(&value).unwrap();
@@ -164,11 +164,11 @@ async fn rpc_auth_flow_and_scope_round_trip() {
         .insert("req-42".to_string(), tx);
     let sender = core.clients.read().await.get("pmmp-test").unwrap().clone();
     sender
-        .send(Ok(CoreCommand {
+        .send(CoreCommand {
             r#type: CommandType::FetchScopes as i32,
             target_username: "rpcuser".to_string(),
             payload: json!({"request_id": "req-42", "scopes": ["economy:balance"]}).to_string(),
-        }))
+        })
         .await
         .unwrap();
 

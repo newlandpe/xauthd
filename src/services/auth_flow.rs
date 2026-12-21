@@ -1,6 +1,6 @@
 use crate::config::Settings;
 use crate::db::UserRepository;
-use crate::xauth_v1::AuthErrorCode;
+use crate::protocol::AuthErrorCode;
 use std::sync::Arc;
 
 pub enum StepOutcome {

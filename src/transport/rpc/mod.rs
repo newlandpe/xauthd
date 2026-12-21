@@ -1,9 +1,11 @@
-use crate::transport::grpc::XAuthCoreService;
-use crate::xauth_v1::auth_service_server::AuthService;
-use crate::xauth_v1::{
-    plugin_event::EventType, AuthStepRequest, CoreCommand, EndSessionRequest,
-    ForcePasswordChangeRequest, OAuthRevokeRequest, OAuthTokenRequest, PlayerInfoRequest,
-    PluginEvent, SessionRequest,
+pub mod service;
+
+pub use service::XAuthCoreService;
+
+use crate::protocol::{
+    AuthStepRequest, CoreCommand, EndSessionRequest, EventType, ForcePasswordChangeRequest,
+    OAuthRevokeRequest, OAuthTokenRequest, PlayerInfoRequest, PluginEvent, ServiceError,
+    SessionRequest,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -11,7 +13,6 @@ use std::io;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
-use tonic::{Request, Status};
 use tracing::{info, warn};
 
 #[derive(Debug, Deserialize)]
@@ -71,15 +72,13 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
         }
     });
 
-    let (cmd_tx, mut cmd_rx) = mpsc::channel::<Result<CoreCommand, Status>>(100);
+    let (cmd_tx, mut cmd_rx) = mpsc::channel::<CoreCommand>(100);
     let cmd_out_tx = out_tx.clone();
     let forwarder = tokio::spawn(async move {
-        while let Some(item) = cmd_rx.recv().await {
-            if let Ok(command) = item {
-                if let Ok(line) = serde_json::to_string(&ServerMessage::Command { command }) {
-                    if cmd_out_tx.send(line).await.is_err() {
-                        break;
-                    }
+        while let Some(command) = cmd_rx.recv().await {
+            if let Ok(line) = serde_json::to_string(&ServerMessage::Command { command }) {
+                if cmd_out_tx.send(line).await.is_err() {
+                    break;
                 }
             }
         }
@@ -169,61 +168,61 @@ async fn dispatch_request(
 ) -> ServerMessage {
     match method {
         "ProcessAuthStep" => match serde_json::from_value::<AuthStepRequest>(params) {
-            Ok(req) => to_message(id, core.process_auth_step(Request::new(req)).await),
+            Ok(req) => to_message(id, core.process_auth_step(req).await),
             Err(e) => invalid_params(id, e),
         },
         "ValidateSession" => match serde_json::from_value::<SessionRequest>(params) {
-            Ok(req) => to_message(id, core.validate_session(Request::new(req)).await),
+            Ok(req) => to_message(id, core.validate_session(req).await),
             Err(e) => invalid_params(id, e),
         },
         "EndSession" => match serde_json::from_value::<EndSessionRequest>(params) {
-            Ok(req) => to_message(id, core.end_session(Request::new(req)).await),
+            Ok(req) => to_message(id, core.end_session(req).await),
             Err(e) => invalid_params(id, e),
         },
         "GetPlayerInfo" => match serde_json::from_value::<PlayerInfoRequest>(params) {
-            Ok(req) => to_message(id, core.get_player_info(Request::new(req)).await),
+            Ok(req) => to_message(id, core.get_player_info(req).await),
             Err(e) => invalid_params(id, e),
         },
         "ForcePasswordChange" => match serde_json::from_value::<ForcePasswordChangeRequest>(params)
         {
-            Ok(req) => to_message(id, core.force_password_change(Request::new(req)).await),
+            Ok(req) => to_message(id, core.force_password_change(req).await),
             Err(e) => invalid_params(id, e),
         },
         "GenerateOAuthToken" => match serde_json::from_value::<OAuthTokenRequest>(params) {
-            Ok(req) => to_message(id, core.generate_o_auth_token(Request::new(req)).await),
+            Ok(req) => to_message(id, core.generate_oauth_token(req).await),
             Err(e) => invalid_params(id, e),
         },
         "RevokeOAuthToken" => match serde_json::from_value::<OAuthRevokeRequest>(params) {
-            Ok(req) => to_message(id, core.revoke_o_auth_token(Request::new(req)).await),
+            Ok(req) => to_message(id, core.revoke_oauth_token(req).await),
             Err(e) => invalid_params(id, e),
         },
         _ => ServerMessage::Error {
             id,
             error: RpcError {
-                code: 12,
+                code: ServiceError::CODE_UNIMPLEMENTED,
                 message: format!("Unsupported RPC method: {}", method),
             },
         },
     }
 }
 
-fn to_message<T: Serialize>(id: u64, result: Result<tonic::Response<T>, Status>) -> ServerMessage {
+fn to_message<T: Serialize>(id: u64, result: Result<T, ServiceError>) -> ServerMessage {
     match result {
-        Ok(resp) => match serde_json::to_value(resp.into_inner()) {
-            Ok(value) => ServerMessage::Result { id, result: value },
+        Ok(value) => match serde_json::to_value(value) {
+            Ok(json) => ServerMessage::Result { id, result: json },
             Err(e) => ServerMessage::Error {
                 id,
                 error: RpcError {
-                    code: 13,
+                    code: ServiceError::CODE_INTERNAL,
                     message: e.to_string(),
                 },
             },
         },
-        Err(status) => ServerMessage::Error {
+        Err(err) => ServerMessage::Error {
             id,
             error: RpcError {
-                code: status.code() as i32,
-                message: status.message().to_string(),
+                code: err.code,
+                message: err.message,
             },
         },
     }
@@ -233,7 +232,7 @@ fn invalid_params(id: u64, error: serde_json::Error) -> ServerMessage {
     ServerMessage::Error {
         id,
         error: RpcError {
-            code: 3,
+            code: ServiceError::CODE_INVALID_ARGUMENT,
             message: format!("Invalid parameters: {}", error),
         },
     }

@@ -44,9 +44,9 @@ fn build_test_router(
     db: DatabaseConnection,
     settings: Arc<xauth_core::config::Settings>,
 ) -> axum::Router {
-    let grpc_clients = Arc::new(RwLock::new(HashMap::new()));
+    let rpc_clients = Arc::new(RwLock::new(HashMap::new()));
     let pending_scopes = Arc::new(RwLock::new(HashMap::new()));
-    router(db, settings, grpc_clients, pending_scopes)
+    router(db, settings, rpc_clients, pending_scopes)
 }
 
 #[tokio::test]

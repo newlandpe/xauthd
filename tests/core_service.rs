@@ -3,17 +3,15 @@ mod common;
 use common::{get_test_settings, setup_test_db};
 use sea_orm::{ActiveModelTrait, Set};
 use std::sync::Arc;
-use tonic::Request;
 use xauth_core::config::{
     AuthFlowSettings, RateLimitSettings, SecuritySettings, SessionIpCheckMode, Settings,
 };
 use xauth_core::db::UserRepository;
-use xauth_core::transport::grpc::XAuthCoreService;
-use xauth_core::xauth_v1::auth_service_server::AuthService;
-use xauth_core::xauth_v1::{
+use xauth_core::protocol::{
     AuthErrorCode, AuthStepRequest, EndSessionRequest, ForcePasswordChangeRequest,
     OAuthRevokeRequest, OAuthTokenRequest, PlayerInfoRequest, SessionRequest,
 };
+use xauth_core::transport::rpc::XAuthCoreService;
 
 #[tokio::test]
 async fn test_process_auth_step_init_register() {
@@ -28,16 +26,16 @@ async fn test_process_auth_step_init_register() {
     )
     .await;
 
-    let req = Request::new(AuthStepRequest {
+    let req = AuthStepRequest {
         username: "new_player".into(),
         step_type: "init".into(),
         input_data: "".into(),
         ip_address: "127.0.0.1".into(),
         flow_token: "".into(),
         server_id: "test_server".into(),
-    });
+    };
 
-    let resp = service.process_auth_step(req).await.unwrap().into_inner();
+    let resp = service.process_auth_step(req).await.unwrap();
 
     assert!(resp.success);
     assert_eq!(resp.next_action, "require_password");
@@ -62,16 +60,16 @@ async fn test_process_auth_step_init_login() {
     )
     .await;
 
-    let req = Request::new(AuthStepRequest {
+    let req = AuthStepRequest {
         username: "existing_player".into(),
         step_type: "init".into(),
         input_data: "".into(),
         ip_address: "127.0.0.1".into(),
         flow_token: "".into(),
         server_id: "test_server".into(),
-    });
+    };
 
-    let resp = service.process_auth_step(req).await.unwrap().into_inner();
+    let resp = service.process_auth_step(req).await.unwrap();
 
     assert!(resp.success);
     assert_eq!(resp.next_action, "require_password");
@@ -107,16 +105,16 @@ async fn test_process_auth_step_password_correct() {
     )
     .unwrap();
 
-    let req = Request::new(AuthStepRequest {
+    let req = AuthStepRequest {
         username: "player1".into(),
         step_type: "password".into(),
         input_data: "correct_password".into(),
         ip_address: "127.0.0.1".into(),
         flow_token,
         server_id: "test_server".into(),
-    });
+    };
 
-    let resp = service.process_auth_step(req).await.unwrap().into_inner();
+    let resp = service.process_auth_step(req).await.unwrap();
     assert!(resp.success);
     assert_eq!(resp.message, "Successfully authenticated!");
     assert_eq!(resp.next_action, "authenticated");
@@ -153,16 +151,16 @@ async fn test_process_auth_step_password_incorrect() {
     )
     .unwrap();
 
-    let req = Request::new(AuthStepRequest {
+    let req = AuthStepRequest {
         username: "player2".into(),
         step_type: "password".into(),
         input_data: "wrong_password".into(),
         ip_address: "127.0.0.1".into(),
         flow_token,
         server_id: "test_server".into(),
-    });
+    };
 
-    let resp = service.process_auth_step(req).await.unwrap().into_inner();
+    let resp = service.process_auth_step(req).await.unwrap();
     assert!(!resp.success);
     assert_eq!(resp.message, "Invalid password!");
     assert_eq!(
@@ -208,16 +206,16 @@ async fn test_process_auth_step_password_locked_account() {
     )
     .unwrap();
 
-    let req = Request::new(AuthStepRequest {
+    let req = AuthStepRequest {
         username: "locked_player".into(),
         step_type: "password".into(),
         input_data: "correct_password".into(),
         ip_address: "127.0.0.1".into(),
         flow_token,
         server_id: "test_server".into(),
-    });
+    };
 
-    let resp = service.process_auth_step(req).await.unwrap().into_inner();
+    let resp = service.process_auth_step(req).await.unwrap();
     assert!(!resp.success);
     assert_eq!(
         resp.error_code,
@@ -254,16 +252,16 @@ async fn test_process_auth_step_register_success() {
     )
     .unwrap();
 
-    let req = Request::new(AuthStepRequest {
+    let req = AuthStepRequest {
         username: "new_player".into(),
         step_type: "register".into(),
         input_data: "my_password".into(),
         ip_address: "127.0.0.1".into(),
         flow_token,
         server_id: "test_server".into(),
-    });
+    };
 
-    let resp = service.process_auth_step(req).await.unwrap().into_inner();
+    let resp = service.process_auth_step(req).await.unwrap();
     assert!(resp.success);
     assert_eq!(resp.message, "Successfully authenticated!");
     assert_eq!(resp.next_action, "authenticated");
@@ -303,16 +301,16 @@ async fn test_process_auth_step_register_user_exists() {
     )
     .unwrap();
 
-    let req = Request::new(AuthStepRequest {
+    let req = AuthStepRequest {
         username: "existing_player".into(),
         step_type: "register".into(),
         input_data: "my_password".into(),
         ip_address: "127.0.0.1".into(),
         flow_token,
         server_id: "test_server".into(),
-    });
+    };
 
-    let resp = service.process_auth_step(req).await.unwrap().into_inner();
+    let resp = service.process_auth_step(req).await.unwrap();
     assert!(!resp.success);
     assert_eq!(resp.message, "User already exists!");
     assert_eq!(
@@ -353,16 +351,16 @@ async fn test_process_auth_step_totp_skip() {
     )
     .unwrap();
 
-    let req = Request::new(AuthStepRequest {
+    let req = AuthStepRequest {
         username: "player_no_2fa".into(),
         step_type: "totp".into(),
         input_data: "".into(),
         ip_address: "127.0.0.1".into(),
         flow_token,
         server_id: "test_server".into(),
-    });
+    };
 
-    let resp = service.process_auth_step(req).await.unwrap().into_inner();
+    let resp = service.process_auth_step(req).await.unwrap();
     assert!(resp.success);
     assert_eq!(resp.message, "Successfully authenticated!");
     assert_eq!(resp.next_action, "authenticated");
@@ -398,16 +396,16 @@ async fn test_process_auth_step_custom_step() {
     )
     .unwrap();
 
-    let req = Request::new(AuthStepRequest {
+    let req = AuthStepRequest {
         username: "player1".into(),
         step_type: "captcha_complete".into(),
         input_data: "".into(),
         ip_address: "127.0.0.1".into(),
         flow_token,
         server_id: "test_server".into(),
-    });
+    };
 
-    let resp = service.process_auth_step(req).await.unwrap().into_inner();
+    let resp = service.process_auth_step(req).await.unwrap();
     assert!(resp.success);
     assert_eq!(resp.error_code, AuthErrorCode::AuthErrorNone as i32);
     assert!(!resp.flow_token.is_empty());
@@ -441,16 +439,16 @@ async fn test_process_auth_step_custom_step_invalid() {
     )
     .unwrap();
 
-    let req = Request::new(AuthStepRequest {
+    let req = AuthStepRequest {
         username: "player1".into(),
         step_type: "wrong_step".into(),
         input_data: "".into(),
         ip_address: "127.0.0.1".into(),
         flow_token,
         server_id: "test_server".into(),
-    });
+    };
 
-    let resp = service.process_auth_step(req).await.unwrap().into_inner();
+    let resp = service.process_auth_step(req).await.unwrap();
     assert!(!resp.success);
     assert_eq!(resp.error_code, AuthErrorCode::AuthErrorInvalidStep as i32);
     assert!(!resp.flow_token.is_empty());
@@ -478,26 +476,26 @@ async fn test_process_auth_step_rate_limited_username() {
     )
     .await;
 
-    let req1 = Request::new(AuthStepRequest {
+    let req1 = AuthStepRequest {
         username: "rate_user".into(),
         step_type: "init".into(),
         input_data: "".into(),
         ip_address: "127.0.0.1".into(),
         flow_token: "".into(),
         server_id: "test_server".into(),
-    });
-    let resp1 = service.process_auth_step(req1).await.unwrap().into_inner();
+    };
+    let resp1 = service.process_auth_step(req1).await.unwrap();
     assert!(resp1.success);
 
-    let req2 = Request::new(AuthStepRequest {
+    let req2 = AuthStepRequest {
         username: "rate_user".into(),
         step_type: "init".into(),
         input_data: "".into(),
         ip_address: "127.0.0.1".into(),
         flow_token: "".into(),
         server_id: "test_server".into(),
-    });
-    let resp2 = service.process_auth_step(req2).await.unwrap().into_inner();
+    };
+    let resp2 = service.process_auth_step(req2).await.unwrap();
     assert!(!resp2.success);
     assert_eq!(
         resp2.error_code,
@@ -527,26 +525,26 @@ async fn test_process_auth_step_rate_limited_ip() {
     )
     .await;
 
-    let req1 = Request::new(AuthStepRequest {
+    let req1 = AuthStepRequest {
         username: "ip_user_1".into(),
         step_type: "init".into(),
         input_data: "".into(),
         ip_address: "10.0.0.5".into(),
         flow_token: "".into(),
         server_id: "test_server".into(),
-    });
-    let resp1 = service.process_auth_step(req1).await.unwrap().into_inner();
+    };
+    let resp1 = service.process_auth_step(req1).await.unwrap();
     assert!(resp1.success);
 
-    let req2 = Request::new(AuthStepRequest {
+    let req2 = AuthStepRequest {
         username: "ip_user_2".into(),
         step_type: "init".into(),
         input_data: "".into(),
         ip_address: "10.0.0.5".into(),
         flow_token: "".into(),
         server_id: "test_server".into(),
-    });
-    let resp2 = service.process_auth_step(req2).await.unwrap().into_inner();
+    };
+    let resp2 = service.process_auth_step(req2).await.unwrap();
     assert!(!resp2.success);
     assert_eq!(
         resp2.error_code,
@@ -592,12 +590,12 @@ async fn test_validate_session() {
     )
     .await;
 
-    let req = Request::new(SessionRequest {
+    let req = SessionRequest {
         session_token: token,
         ip_address: "127.0.0.1".into(),
-    });
+    };
 
-    let resp = service.validate_session(req).await.unwrap().into_inner();
+    let resp = service.validate_session(req).await.unwrap();
     assert!(resp.is_valid);
     assert_eq!(resp.username, "session_user");
     assert!(resp.expires_at > 0);
@@ -641,20 +639,20 @@ async fn test_end_session() {
     )
     .await;
 
-    let req = Request::new(EndSessionRequest {
+    let req = EndSessionRequest {
         username: "session_user2".into(),
         session_token: token.clone(),
-    });
+    };
 
-    let resp = service.end_session(req).await.unwrap().into_inner();
+    let resp = service.end_session(req).await.unwrap();
     assert!(resp.success);
 
-    let req = Request::new(SessionRequest {
+    let req = SessionRequest {
         session_token: token,
         ip_address: "127.0.0.1".into(),
-    });
+    };
 
-    let resp = service.validate_session(req).await.unwrap().into_inner();
+    let resp = service.validate_session(req).await.unwrap();
     assert!(!resp.is_valid);
 }
 
@@ -699,26 +697,18 @@ async fn test_validate_session_strict_ip_mismatch() {
     let (_, service, token) =
         setup_session_service(SessionIpCheckMode::Strict, "strict_user", "192.168.1.10").await;
 
-    let mismatch_req = Request::new(SessionRequest {
+    let mismatch_req = SessionRequest {
         session_token: token.clone(),
         ip_address: "192.168.1.20".into(),
-    });
-    let mismatch_resp = service
-        .validate_session(mismatch_req)
-        .await
-        .unwrap()
-        .into_inner();
+    };
+    let mismatch_resp = service.validate_session(mismatch_req).await.unwrap();
     assert!(!mismatch_resp.is_valid);
 
-    let valid_req = Request::new(SessionRequest {
+    let valid_req = SessionRequest {
         session_token: token,
         ip_address: "192.168.1.10".into(),
-    });
-    let valid_resp = service
-        .validate_session(valid_req)
-        .await
-        .unwrap()
-        .into_inner();
+    };
+    let valid_resp = service.validate_session(valid_req).await.unwrap();
     assert!(valid_resp.is_valid);
     assert_eq!(valid_resp.username, "strict_user");
 }
@@ -728,11 +718,11 @@ async fn test_validate_session_strict_empty_ip_rejected() {
     let (_, service, token) =
         setup_session_service(SessionIpCheckMode::Strict, "empty_ip", "192.168.1.10").await;
 
-    let req = Request::new(SessionRequest {
+    let req = SessionRequest {
         session_token: token,
         ip_address: String::new(),
-    });
-    let resp = service.validate_session(req).await.unwrap().into_inner();
+    };
+    let resp = service.validate_session(req).await.unwrap();
     assert!(!resp.is_valid);
 }
 
@@ -745,11 +735,11 @@ async fn test_validate_session_ipv4_mapped_ipv6_match() {
     )
     .await;
 
-    let req = Request::new(SessionRequest {
+    let req = SessionRequest {
         session_token: token,
         ip_address: "192.168.1.10".into(),
-    });
-    let resp = service.validate_session(req).await.unwrap().into_inner();
+    };
+    let resp = service.validate_session(req).await.unwrap();
     assert!(resp.is_valid);
     assert_eq!(resp.username, "mapped_user");
 }
@@ -759,31 +749,17 @@ async fn test_validate_session_subnet_mode() {
     let (_, service_v4, token_v4) =
         setup_session_service(SessionIpCheckMode::Subnet, "subnet_v4", "10.20.30.40").await;
 
-    let same_v4 = Request::new(SessionRequest {
+    let same_v4 = SessionRequest {
         session_token: token_v4.clone(),
         ip_address: "10.20.30.99".into(),
-    });
-    assert!(
-        service_v4
-            .validate_session(same_v4)
-            .await
-            .unwrap()
-            .into_inner()
-            .is_valid
-    );
+    };
+    assert!(service_v4.validate_session(same_v4).await.unwrap().is_valid);
 
-    let diff_v4 = Request::new(SessionRequest {
+    let diff_v4 = SessionRequest {
         session_token: token_v4,
         ip_address: "10.20.31.40".into(),
-    });
-    assert!(
-        !service_v4
-            .validate_session(diff_v4)
-            .await
-            .unwrap()
-            .into_inner()
-            .is_valid
-    );
+    };
+    assert!(!service_v4.validate_session(diff_v4).await.unwrap().is_valid);
 
     let (_, service_v6, token_v6) = setup_session_service(
         SessionIpCheckMode::Subnet,
@@ -792,31 +768,17 @@ async fn test_validate_session_subnet_mode() {
     )
     .await;
 
-    let same_v6 = Request::new(SessionRequest {
+    let same_v6 = SessionRequest {
         session_token: token_v6.clone(),
         ip_address: "2001:db8:85a3:1::abcd".into(),
-    });
-    assert!(
-        service_v6
-            .validate_session(same_v6)
-            .await
-            .unwrap()
-            .into_inner()
-            .is_valid
-    );
+    };
+    assert!(service_v6.validate_session(same_v6).await.unwrap().is_valid);
 
-    let diff_v6 = Request::new(SessionRequest {
+    let diff_v6 = SessionRequest {
         session_token: token_v6,
         ip_address: "2001:db8:85a3:2::1".into(),
-    });
-    assert!(
-        !service_v6
-            .validate_session(diff_v6)
-            .await
-            .unwrap()
-            .into_inner()
-            .is_valid
-    );
+    };
+    assert!(!service_v6.validate_session(diff_v6).await.unwrap().is_valid);
 }
 
 #[tokio::test]
@@ -824,11 +786,11 @@ async fn test_validate_session_off_mode_allows_different_ip() {
     let (_, service, token) =
         setup_session_service(SessionIpCheckMode::Off, "off_user", "192.168.1.10").await;
 
-    let req = Request::new(SessionRequest {
+    let req = SessionRequest {
         session_token: token,
         ip_address: "10.0.0.1".into(),
-    });
-    let resp = service.validate_session(req).await.unwrap().into_inner();
+    };
+    let resp = service.validate_session(req).await.unwrap();
     assert!(resp.is_valid);
     assert_eq!(resp.username, "off_user");
 }
@@ -840,11 +802,11 @@ async fn test_validate_session_rejects_banned_user() {
     let user = repo.get_user_by_name("banned_user").await.unwrap().unwrap();
     repo.set_banned(user.id, true).await.unwrap();
 
-    let req = Request::new(SessionRequest {
+    let req = SessionRequest {
         session_token: token,
         ip_address: "127.0.0.1".into(),
-    });
-    let resp = service.validate_session(req).await.unwrap().into_inner();
+    };
+    let resp = service.validate_session(req).await.unwrap();
     assert!(!resp.is_valid);
 }
 
@@ -859,16 +821,16 @@ async fn test_validate_session_rejects_force_password_change() {
         .unwrap();
     repo.set_must_change_password(user.id, true).await.unwrap();
 
-    let req = Request::new(SessionRequest {
+    let req = SessionRequest {
         session_token: token,
         ip_address: "127.0.0.1".into(),
-    });
-    let resp = service.validate_session(req).await.unwrap().into_inner();
+    };
+    let resp = service.validate_session(req).await.unwrap();
     assert!(!resp.is_valid);
 }
 
 #[tokio::test]
-async fn test_generate_o_auth_token() {
+async fn test_generate_oauth_token() {
     let db = setup_test_db().await;
     let settings = get_test_settings();
     let repo = UserRepository::new(db.clone());
@@ -901,18 +863,14 @@ async fn test_generate_o_auth_token() {
     )
     .await;
 
-    let req = Request::new(OAuthTokenRequest {
+    let req = OAuthTokenRequest {
         client_id: "my_client".into(),
         client_secret: "my_secret".into(),
         code,
         redirect_uri: "http://localhost/callback".into(),
-    });
+    };
 
-    let resp = service
-        .generate_o_auth_token(req)
-        .await
-        .unwrap()
-        .into_inner();
+    let resp = service.generate_oauth_token(req).await.unwrap();
     assert!(resp.success);
     assert!(!resp.access_token.is_empty());
     assert!(!resp.refresh_token.is_empty());
@@ -932,18 +890,14 @@ async fn test_generate_o_auth_token_invalid_client() {
     )
     .await;
 
-    let req = Request::new(OAuthTokenRequest {
+    let req = OAuthTokenRequest {
         client_id: "bad_client".into(),
         client_secret: "bad_secret".into(),
         code: "some_code".into(),
         redirect_uri: "http://localhost/callback".into(),
-    });
+    };
 
-    let resp = service
-        .generate_o_auth_token(req)
-        .await
-        .unwrap()
-        .into_inner();
+    let resp = service.generate_oauth_token(req).await.unwrap();
     assert!(!resp.success);
     assert_eq!(resp.error, "invalid_client");
 }
@@ -967,24 +921,20 @@ async fn test_generate_o_auth_token_invalid_code() {
     )
     .await;
 
-    let req = Request::new(OAuthTokenRequest {
+    let req = OAuthTokenRequest {
         client_id: "my_client2".into(),
         client_secret: "my_secret2".into(),
         code: "not_a_valid_jwt".into(),
         redirect_uri: "http://localhost/callback".into(),
-    });
+    };
 
-    let resp = service
-        .generate_o_auth_token(req)
-        .await
-        .unwrap()
-        .into_inner();
+    let resp = service.generate_oauth_token(req).await.unwrap();
     assert!(!resp.success);
     assert_eq!(resp.error, "invalid_grant");
 }
 
 #[tokio::test]
-async fn test_revoke_o_auth_token() {
+async fn test_revoke_oauth_token() {
     let db = setup_test_db().await;
     let settings = get_test_settings();
     let repo = UserRepository::new(db.clone());
@@ -1025,12 +975,12 @@ async fn test_revoke_o_auth_token() {
     )
     .await;
 
-    let req = Request::new(OAuthRevokeRequest {
+    let req = OAuthRevokeRequest {
         token: token.clone(),
         client_id: "client1".into(),
-    });
+    };
 
-    let resp = service.revoke_o_auth_token(req).await.unwrap().into_inner();
+    let resp = service.revoke_oauth_token(req).await.unwrap();
     assert!(resp.success);
 
     let claims = xauth_core::services::jwt::validate_jwt(&token, &settings.jwt.secret).unwrap();
@@ -1053,12 +1003,12 @@ async fn test_get_player_info_not_found() {
     )
     .await;
 
-    let req = Request::new(PlayerInfoRequest {
+    let req = PlayerInfoRequest {
         target_username: "unknown".into(),
         requestor_id: "admin".into(),
-    });
+    };
 
-    let resp = service.get_player_info(req).await.unwrap().into_inner();
+    let resp = service.get_player_info(req).await.unwrap();
     assert!(!resp.exists);
     assert_eq!(resp.username, "unknown");
 }
@@ -1082,12 +1032,12 @@ async fn test_get_player_info_exists() {
     )
     .await;
 
-    let req = Request::new(PlayerInfoRequest {
+    let req = PlayerInfoRequest {
         target_username: "known_user".into(),
         requestor_id: "admin".into(),
-    });
+    };
 
-    let resp = service.get_player_info(req).await.unwrap().into_inner();
+    let resp = service.get_player_info(req).await.unwrap();
     assert!(resp.exists);
     assert_eq!(resp.username, "known_user");
     assert!(resp.is_banned);
@@ -1110,16 +1060,12 @@ async fn test_force_password_change() {
     )
     .await;
 
-    let req = Request::new(ForcePasswordChangeRequest {
+    let req = ForcePasswordChangeRequest {
         target_username: "force_pw_player".into(),
         immediate_kick: false,
-    });
+    };
 
-    let resp = service
-        .force_password_change(req)
-        .await
-        .unwrap()
-        .into_inner();
+    let resp = service.force_password_change(req).await.unwrap();
     assert!(resp.success);
 
     let user = repo
@@ -1143,15 +1089,11 @@ async fn test_force_password_change_user_not_found() {
     )
     .await;
 
-    let req = Request::new(ForcePasswordChangeRequest {
+    let req = ForcePasswordChangeRequest {
         target_username: "nonexistent".into(),
         immediate_kick: false,
-    });
+    };
 
-    let resp = service
-        .force_password_change(req)
-        .await
-        .unwrap()
-        .into_inner();
+    let resp = service.force_password_change(req).await.unwrap();
     assert!(!resp.success);
 }

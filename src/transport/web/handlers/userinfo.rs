@@ -1,7 +1,6 @@
 use crate::db::UserRepository;
-use crate::transport::grpc::ClientSender;
+use crate::protocol::{ClientSender, CommandType, CoreCommand};
 use crate::transport::web::state::AppState;
-use crate::xauth_v1::{core_command::CommandType, CoreCommand};
 use axum::{extract::State, response::IntoResponse, Json};
 use tokio::sync::oneshot;
 
@@ -33,7 +32,7 @@ pub async fn user_get(
 
                         let mut custom_data = serde_json::Map::new();
 
-                        // 2. If there are custom scopes, ask the game servers via gRPC
+                        // 2. If there are custom scopes, ask the game servers via NDJSON-RPC
                         if !custom_scopes.is_empty() {
                             let request_id = format!(
                                 "{}-{}",
@@ -45,7 +44,7 @@ pub async fn user_get(
                             );
                             let clients_guard: tokio::sync::RwLockReadGuard<
                                 std::collections::HashMap<String, ClientSender>,
-                            > = state.grpc_clients.read().await;
+                            > = state.rpc_clients.read().await;
 
                             if !clients_guard.is_empty() {
                                 let payload = serde_json::json!({
@@ -70,7 +69,7 @@ pub async fn user_get(
 
                                 // Broadcast to all connected Minecraft servers
                                 for client in clients_guard.values() {
-                                    let _ = client.send(Ok(cmd.clone())).await;
+                                    let _ = client.send(cmd.clone()).await;
                                 }
 
                                 drop(clients_guard); // Release lock before waiting

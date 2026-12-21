@@ -1,8 +1,5 @@
-use super::MessageBus;
-use crate::transport::grpc::ClientSender;
-use crate::xauth_v1::CoreCommand;
+use crate::protocol::{ClientSender, CoreCommand};
 use fred::prelude::*;
-use prost::Message;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -30,10 +27,10 @@ impl RedisBus {
 
             while let Ok(msg) = pubsub_stream.recv().await {
                 if let Some(bytes) = msg.value.as_bytes() {
-                    if let Ok(cmd) = CoreCommand::decode(bytes) {
+                    if let Ok(cmd) = serde_json::from_slice::<CoreCommand>(bytes) {
                         let clients_guard = clients_clone.read().await;
                         for tx in clients_guard.values() {
-                            let _ = tx.send(Ok(cmd.clone())).await;
+                            let _ = tx.send(cmd.clone()).await;
                         }
                     }
                 }
@@ -42,13 +39,9 @@ impl RedisBus {
 
         Ok(Self { client })
     }
-}
 
-#[tonic::async_trait]
-impl MessageBus for RedisBus {
-    async fn broadcast(&self, cmd: CoreCommand) -> Result<(), String> {
-        let mut buf = Vec::new();
-        let _ = cmd.encode(&mut buf);
+    pub async fn broadcast(&self, cmd: CoreCommand) -> Result<(), String> {
+        let buf = serde_json::to_vec(&cmd).map_err(|e| e.to_string())?;
         self.client
             .publish::<(), _, _>("xauthd:commands", buf)
             .await

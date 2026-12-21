@@ -12,7 +12,7 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Commands {
-    /// Starts the XAuth Core Daemon (gRPC and Web servers)
+    /// Starts the XAuth Core Daemon (NDJSON-RPC and Web servers)
     Start {
         #[arg(short, long)]
         daemon: bool,

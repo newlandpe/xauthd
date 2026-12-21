@@ -40,7 +40,6 @@ pub fn get_test_settings() -> Arc<Settings> {
             url: "redis://127.0.0.1:6379".to_string(),
         },
         network: NetworkSettings {
-            grpc_address: "".into(),
             rpc_address: "".into(),
             web_address: "".into(),
         },
