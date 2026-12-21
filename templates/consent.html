@@ -14,10 +14,10 @@
             <div class="ui fluid card">
                 <div class="content">
                     <h1 class="ui center aligned header">
-                        Authorize "{{ client_id }}"
+                        Authorize "{{ client_name }}"
                     </h1>
                     <div class="description center aligned">
-                        <p>The application <b>{{ client_id }}</b> is requesting permission to access your account <b>{{ username }}</b> with the following scopes:</p>
+                        <p>The application <b>{{ client_name }}</b> is requesting permission to access your account <b>{{ username }}</b> with the following scopes:</p>
                     </div>
                 </div>
                 
@@ -39,7 +39,7 @@
                     <form class="ui form" action="/consent" method="post">
                         <input type="hidden" name="client_id" value="{{ client_id }}">
                         <input type="hidden" name="redirect_uri" value="{{ redirect_uri }}">
-                        <input type="hidden" name="scope" value="{{ scopes_list }}">
+                        <input type="hidden" name="scope" value="{{ scope }}">
                         <input type="hidden" name="state" value="{{ state }}">
                         <input type="hidden" name="code_challenge" value="{{ code_challenge }}">
                         <input type="hidden" name="code_challenge_method" value="{{ code_challenge_method }}">

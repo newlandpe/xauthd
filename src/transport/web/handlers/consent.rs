@@ -19,27 +19,50 @@ pub async fn consent_get(
         None => return axum::response::Redirect::to("/login").into_response(),
     };
     let repo = UserRepository::new(state.db.clone());
-    let allowed_scopes = match q.scope.filter(|s| !s.is_empty()) {
-        Some(scope) => scope,
+
+    let client_id = match q.client_id.as_deref().filter(|s| !s.is_empty()) {
+        Some(id) => id,
         None => {
-            let mut fallback = "profile".to_string();
-            if let Some(client_id) = &q.client_id {
-                if let Ok(Some(client)) = repo.get_oauth_client(client_id).await {
-                    if let Some(scopes) = client.allowed_scopes {
-                        fallback = scopes;
-                    }
-                }
-            }
-            fallback
+            return (
+                axum::http::StatusCode::BAD_REQUEST,
+                "Missing client_id parameter",
+            )
+                .into_response();
         }
     };
 
+    let client = match repo.get_oauth_client(client_id).await {
+        Ok(Some(c)) => c,
+        _ => {
+            return (
+                axum::http::StatusCode::BAD_REQUEST,
+                "The provided client_id is not registered.",
+            )
+                .into_response();
+        }
+    };
+
+    let client_name = if client.name.is_empty() {
+        client_id
+    } else {
+        client.name.as_str()
+    };
+
+    let raw_scope = q
+        .scope
+        .filter(|s| !s.is_empty())
+        .or(client.allowed_scopes)
+        .unwrap_or_else(|| "profile".to_string());
+    let scopes_list = raw_scope.split_whitespace().collect::<Vec<_>>().join(", ");
+
     let ctx = minijinja::context! {
-        client_id => q.client_id.unwrap_or_default(),
+        client_id => client_id,
+        client_name => client_name,
         redirect_uri => q.redirect_uri.unwrap_or_default(),
         state => q.state.unwrap_or_default(),
         username => username,
-        scopes_list => allowed_scopes,
+        scope => raw_scope,
+        scopes_list => scopes_list,
         code_challenge => q.code_challenge.unwrap_or_default(),
         code_challenge_method => q.code_challenge_method.unwrap_or_default(),
         nonce => q.nonce.unwrap_or_default(),
