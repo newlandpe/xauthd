@@ -27,6 +27,7 @@ fn auth_error_response(error_code: AuthErrorCode, message: String) -> Response<A
     })
 }
 
+#[derive(Clone)]
 pub struct XAuthCoreService {
     db: DatabaseConnection,
     settings: Arc<crate::config::Settings>,
