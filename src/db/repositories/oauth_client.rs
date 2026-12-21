@@ -1,6 +1,7 @@
 use sea_orm::entity::prelude::*;
 use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
 use sha2::{Digest, Sha256};
+use std::fmt::Write;
 
 use crate::db::entities::oauth_clients::{ActiveModel, Column, Entity, Model};
 use crate::protocol::constant_time_eq;
@@ -9,7 +10,12 @@ const SECRET_HASH_PREFIX: &str = "sha256:";
 
 fn hash_client_secret(secret: &str) -> String {
     let digest = Sha256::digest(secret.as_bytes());
-    format!("{}{:x}", SECRET_HASH_PREFIX, digest)
+    let mut out = String::with_capacity(SECRET_HASH_PREFIX.len() + digest.len() * 2);
+    out.push_str(SECRET_HASH_PREFIX);
+    for byte in digest {
+        let _ = write!(out, "{:02x}", byte);
+    }
+    out
 }
 
 pub struct OAuthClientRepository {
