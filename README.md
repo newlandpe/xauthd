@@ -6,7 +6,7 @@
 [![Test Coverage](https://img.shields.io/codecov/c/github/xauth-ecosystem/xauthd?label=Test%20Coverage&logo=codecov)](https://app.codecov.io/gh/xauth-ecosystem/xauthd)
 [![License: CSSM Unlimited License v2.0](https://img.shields.io/badge/License-CSSM%20Unlimited%20License%20v2.0-blue.svg?logo=opensourceinitiative)](LICENSE)
 
-A centralized authentication microservice for PocketMine-MP servers, written in Rust. `xauthd` uses gRPC for fast and secure communication with game servers, and JWT for stateless auth flow tracking.
+A centralized authentication microservice for Minecraft servers, written in Rust. `xauthd` uses a lightweight NDJSON-RPC TCP/TLS protocol for fast and secure communication with game servers, and JWT for stateless auth flow tracking.
 
 ## Core Features
 
@@ -14,8 +14,8 @@ A centralized authentication microservice for PocketMine-MP servers, written in 
 - **Dynamic Auth Flows (State Machine):** Configure the sequence of login steps (e.g., `captcha -> password -> totp`) in `xauthd.toml` without recompiling the core.
 - **Stateless Flow Tracking:** The player's progress is securely passed using JWT tokens (`flow_token`), allowing `xauthd` to easily run in a multi-instance setup without bloating the database with dead sessions.
 - **Built-in OAuth2 Provider:** Generates Access and Refresh tokens for secure authentication across web dashboards and other integrations.
-- **gRPC API:** Lightning-fast messaging with PocketMine-MP instances via `xauth.proto`.
-- **Horizontal Scalability (Cluster Mode):** Built-in Redis Pub/Sub integration (`MessageBus`) synchronizes gRPC events across all connected instances, allowing you to run multiple `xauthd` nodes behind a load balancer for high availability.
+- **NDJSON-RPC API:** Lightweight newline-delimited JSON RPC over a single persistent TCP/TLS socket — no `protoc` or native client extensions required.
+- **Horizontal Scalability (Cluster Mode):** Built-in Redis Pub/Sub integration (`MessageBus`) synchronizes pushed commands across all connected instances, allowing you to run multiple `xauthd` nodes behind a load balancer for high availability.
 
 ## Installation & Usage
 
@@ -48,7 +48,7 @@ cargo build --release
 Usage: xauth-core <COMMAND>
 
 Commands:
-  start         Starts the XAuth Core Daemon (gRPC and Web servers)
+  start         Starts the XAuth Core Daemon (NDJSON-RPC and Web servers)
   migrate       Manually applies database migrations
   config-check  Checks the xauthd.toml configuration for errors
   admin         Administrative commands
@@ -134,7 +134,7 @@ We provide a `Dockerfile` and a `docker-compose.yml` for containerized environme
 
 ### Option C: Cluster Mode (Horizontal Scaling)
 
-By default, `xauthd` runs in Standalone mode, holding all gRPC connections and broadcasting events in-memory. For large networks, you can run multiple `xauthd` instances behind a load balancer (e.g., HAProxy, Nginx, or Kubernetes Ingress).
+By default, `xauthd` runs in Standalone mode, holding all NDJSON-RPC connections and broadcasting events in-memory. For large networks, you can run multiple `xauthd` instances behind a load balancer (e.g., HAProxy, Nginx, or Kubernetes Ingress).
 
 To synchronize commands (such as dynamically resolving scopes or forcing password changes) across all game servers connected to different `xauthd` nodes, enable Redis in your `xauthd.toml`:
 
@@ -144,7 +144,7 @@ enabled = true
 url = "redis://127.0.0.1:6379"
 ```
 
-When enabled, `xauthd` utilizes Redis Pub/Sub to instantly broadcast gRPC commands across the entire cluster, ensuring consistent state and behavior regardless of which instance a game server is connected to.
+When enabled, `xauthd` utilizes Redis Pub/Sub to instantly broadcast commands across the entire cluster, ensuring consistent state and behavior regardless of which instance a game server is connected to.
 
 ## Authentication Chains (Auth Flow)
 
@@ -155,7 +155,7 @@ register_chain = ["captcha", "register"]
 login_chain = ["password", "totp"]
 ```
 
-The `xauthd` core natively handles security-critical steps (`password`, `register`, `totp`). Any custom steps, such as `captcha` or `send_gift`, are automatically delegated to your PocketMine plugin. The plugin must execute the step on the client side and return a `{step_name}_complete` gRPC signal to allow the player to proceed.
+The `xauthd` core natively handles security-critical steps (`password`, `register`, `totp`). Any custom steps, such as `captcha` or `send_gift`, are automatically delegated to your game server plugin. The plugin must execute the step on the client side and return a `{step_name}_complete` signal to allow the player to proceed.
 
 ## Web Server & Templates
 
@@ -384,7 +384,7 @@ Exchanges a refresh token for a new access token and a new refresh token (rotati
 
 Returns user information for a valid access token.
 
-If the token contains custom data scopes (e.g., `economy:balance`, `guilds:name`) that `xauthd` does not store internally, the daemon performs **Dynamic Scope Resolution** via gRPC.
+If the token contains custom data scopes (e.g., `economy:balance`, `guilds:name`) that `xauthd` does not store internally, the daemon performs **Dynamic Scope Resolution** over NDJSON-RPC.
 
 - **Dynamic Scope Resolution:** `xauthd` pauses the HTTP request and broadcasts a `FETCH_SCOPES` command to connected game servers. The game server resolves the requested scopes from memory and pushes the data back via `SCOPE_DATA_RESPONSE`. This data is then merged into the final JSON payload. (Timeout: 3 seconds).
 - **Headers:**
@@ -443,9 +443,7 @@ Revokes an access or refresh token.
 
 ## Client Libraries
 
-To connect your PocketMine-MP (PHP) or Nukkit/Spigot/Paper (Java) plugin to `xauthd`, generate gRPC client stubs from `proto/xauth.proto`. See [docs/code-generation.md](docs/code-generation.md) for setup instructions.
-
-For a detailed specification of the bidirectional `ConnectServer` stream, supported events, and expected JSON payloads, refer to the [gRPC Protocol Specification](docs/grpc-protocol.md).
+To connect your PocketMine-MP (PHP), Nukkit/Spigot/Paper (Java), or custom plugin to `xauthd`, implement the NDJSON-RPC wire protocol described in the [NDJSON-RPC Protocol Specification](docs/rpc-protocol.md). No code generation or native extensions are required.
 
 ## Contributing
 
