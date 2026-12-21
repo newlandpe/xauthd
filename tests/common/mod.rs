@@ -41,6 +41,7 @@ pub fn get_test_settings() -> Arc<Settings> {
         },
         network: NetworkSettings {
             grpc_address: "".into(),
+            rpc_address: "".into(),
             web_address: "".into(),
         },
         password_hashing: PasswordHashingSettings {

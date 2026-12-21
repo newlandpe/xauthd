@@ -18,7 +18,13 @@ pub struct RedisSettings {
 #[derive(Debug, Deserialize, Clone)]
 pub struct NetworkSettings {
     pub grpc_address: String,
+    #[serde(default = "default_rpc_address")]
+    pub rpc_address: String,
     pub web_address: String,
+}
+
+fn default_rpc_address() -> String {
+    "0.0.0.0:50052".to_string()
 }
 
 #[derive(Debug, Deserialize, Clone)]
