@@ -1,0 +1,204 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::sync::{mpsc, oneshot, RwLock};
+
+pub type ClientSender = mpsc::Sender<CoreCommand>;
+pub type PendingScopeMap = Arc<RwLock<HashMap<String, oneshot::Sender<String>>>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceError {
+    pub code: i32,
+    pub message: String,
+}
+
+impl ServiceError {
+    pub const CODE_INVALID_ARGUMENT: i32 = 3;
+    pub const CODE_UNIMPLEMENTED: i32 = 12;
+    pub const CODE_INTERNAL: i32 = 13;
+    pub const CODE_UNAUTHENTICATED: i32 = 16;
+
+    pub fn unauthenticated(msg: impl Into<String>) -> Self {
+        Self {
+            code: Self::CODE_UNAUTHENTICATED,
+            message: msg.into(),
+        }
+    }
+
+    pub fn internal(msg: impl Into<String>) -> Self {
+        Self {
+            code: Self::CODE_INTERNAL,
+            message: msg.into(),
+        }
+    }
+}
+
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AuthErrorCode {
+    #[default]
+    AuthErrorNone = 0,
+    AuthErrorInvalidPassword = 1,
+    AuthErrorUserAlreadyExists = 2,
+    AuthErrorInvalidTotp = 3,
+    AuthErrorAccountLocked = 4,
+    AuthErrorRateLimitedIp = 5,
+    AuthErrorRateLimitedUsername = 6,
+    AuthErrorInvalidStep = 7,
+}
+
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventType {
+    ServerStart = 0,
+    ServerStop = 1,
+    PlayerJoin = 2,
+    PlayerQuit = 3,
+    StateUpdate = 4,
+    ScopeDataResponse = 5,
+}
+
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandType {
+    KickPlayer = 0,
+    SendMessage = 1,
+    ForceStateSync = 2,
+    RequireReauth = 3,
+    FetchScopes = 4,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AuthStepRequest {
+    pub username: String,
+    pub ip_address: String,
+    pub server_id: String,
+    pub step_type: String,
+    pub input_data: String,
+    pub flow_token: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AuthStepResponse {
+    pub success: bool,
+    pub message: String,
+    pub next_action: String,
+    pub session_token: String,
+    pub flow_token: String,
+    pub action_payload: String,
+    pub error_code: i32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionRequest {
+    pub session_token: String,
+    pub ip_address: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionResponse {
+    pub is_valid: bool,
+    pub username: String,
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EndSessionRequest {
+    pub username: String,
+    pub session_token: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EndSessionResponse {
+    pub success: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PluginEvent {
+    pub server_id: String,
+    #[serde(rename = "type")]
+    pub r#type: i32,
+    pub username: String,
+    pub ip_address: String,
+    pub payload: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CoreCommand {
+    #[serde(rename = "type")]
+    pub r#type: i32,
+    pub target_username: String,
+    pub payload: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OAuthTokenRequest {
+    pub client_id: String,
+    pub client_secret: String,
+    pub code: String,
+    pub redirect_uri: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OAuthTokenResponse {
+    pub success: bool,
+    pub access_token: String,
+    pub refresh_token: String,
+    pub expires_in: i32,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OAuthRevokeRequest {
+    pub token: String,
+    pub client_id: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OAuthRevokeResponse {
+    pub success: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlayerInfoRequest {
+    pub target_username: String,
+    pub requestor_id: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlayerInfoResponse {
+    pub exists: bool,
+    pub username: String,
+    pub is_banned: bool,
+    pub has_2fa: bool,
+    pub last_ip: String,
+    pub last_login: i64,
+    pub failed_attempts: i32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ForcePasswordChangeRequest {
+    pub target_username: String,
+    pub immediate_kick: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ForcePasswordChangeResponse {
+    pub success: bool,
+}
