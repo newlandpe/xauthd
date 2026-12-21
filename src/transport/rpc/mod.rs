@@ -178,7 +178,9 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
                     if event.r#type == EventType::ServerStart as i32 {
                         let candidate = serde_json::from_str::<Value>(&event.payload)
                             .ok()
-                            .and_then(|v| v.get("secret").and_then(Value::as_str).map(str::to_owned));
+                            .and_then(|v| {
+                                v.get("secret").and_then(Value::as_str).map(str::to_owned)
+                            });
                         if let Some(expected) = required_secret.as_deref() {
                             if secret_matches(expected, candidate.as_deref()) {
                                 authenticated = true;
@@ -309,7 +311,10 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
 
     if let Some(id) = registered_server_id {
         let mut clients = core.clients.write().await;
-        if clients.get(&id).is_some_and(|entry| entry.conn_id == conn_id) {
+        if clients
+            .get(&id)
+            .is_some_and(|entry| entry.conn_id == conn_id)
+        {
             clients.remove(&id);
             info!(
                 "Unregistered NDJSON-RPC streaming channel for server: {} (conn {})",
