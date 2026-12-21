@@ -19,15 +19,20 @@ pub async fn consent_get(
         None => return axum::response::Redirect::to("/login").into_response(),
     };
     let repo = UserRepository::new(state.db.clone());
-    let mut allowed_scopes = "profile".to_string();
-
-    if let Some(client_id) = &q.client_id {
-        if let Ok(Some(client)) = repo.get_oauth_client(client_id).await {
-            if let Some(scopes) = client.allowed_scopes {
-                allowed_scopes = scopes;
+    let allowed_scopes = match q.scope.filter(|s| !s.is_empty()) {
+        Some(scope) => scope,
+        None => {
+            let mut fallback = "profile".to_string();
+            if let Some(client_id) = &q.client_id {
+                if let Ok(Some(client)) = repo.get_oauth_client(client_id).await {
+                    if let Some(scopes) = client.allowed_scopes {
+                        fallback = scopes;
+                    }
+                }
             }
+            fallback
         }
-    }
+    };
 
     let ctx = minijinja::context! {
         client_id => q.client_id.unwrap_or_default(),

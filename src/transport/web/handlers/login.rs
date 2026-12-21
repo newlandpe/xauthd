@@ -74,24 +74,33 @@ pub async fn login_post(
                         headers.insert(axum::http::header::SET_COOKIE, cookie_val);
                     }
                 }
-                let mut url = format!("/consent?client_id={}", f.client_id.unwrap_or_default());
+                let mut url = format!(
+                    "/consent?client_id={}",
+                    urlencoding::encode(&f.client_id.unwrap_or_default())
+                );
                 if let Some(redirect_uri) = f.redirect_uri {
-                    url.push_str(&format!("&redirect_uri={}", redirect_uri));
+                    url.push_str(&format!(
+                        "&redirect_uri={}",
+                        urlencoding::encode(&redirect_uri)
+                    ));
                 }
                 if let Some(s) = f.scope {
-                    url.push_str(&format!("&scope={}", s));
+                    url.push_str(&format!("&scope={}", urlencoding::encode(&s)));
                 }
                 if let Some(s) = f.state {
-                    url.push_str(&format!("&state={}", s));
+                    url.push_str(&format!("&state={}", urlencoding::encode(&s)));
                 }
                 if let Some(cc) = f.code_challenge {
-                    url.push_str(&format!("&code_challenge={}", cc));
+                    url.push_str(&format!("&code_challenge={}", urlencoding::encode(&cc)));
                 }
                 if let Some(ccm) = f.code_challenge_method {
-                    url.push_str(&format!("&code_challenge_method={}", ccm));
+                    url.push_str(&format!(
+                        "&code_challenge_method={}",
+                        urlencoding::encode(&ccm)
+                    ));
                 }
                 if let Some(n) = f.nonce {
-                    url.push_str(&format!("&nonce={}", n));
+                    url.push_str(&format!("&nonce={}", urlencoding::encode(&n)));
                 }
                 (
                     headers,
