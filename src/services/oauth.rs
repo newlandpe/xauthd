@@ -130,7 +130,7 @@ impl OAuthService {
             .map_err(|_| TokenError::InvalidGrant("User lookup failed".into()))?
             .ok_or_else(|| TokenError::InvalidGrant("User not found".into()))?;
 
-        let issued = self.issue_tokens(u, &s, n).await?;
+        let issued = self.issue_tokens(u, &req.client_id, &s, n).await?;
         self.repo
             .create_oauth_token(
                 &req.client_id,
@@ -189,7 +189,9 @@ impl OAuthService {
             .map_err(|_| TokenError::InvalidGrant("User lookup failed".into()))?
             .ok_or_else(|| TokenError::InvalidGrant("User not found".into()))?;
 
-        let issued = self.issue_tokens(&username, &existing.scopes, "").await?;
+        let issued = self
+            .issue_tokens(&username, &req.client_id, &existing.scopes, "")
+            .await?;
 
         self.repo.delete_oauth_token(refresh).await.ok();
         self.repo
@@ -220,6 +222,7 @@ impl OAuthService {
     async fn issue_tokens(
         &self,
         username: &str,
+        client_id: &str,
         scopes: &str,
         nonce: &str,
     ) -> Result<IssuedToken, TokenError> {
@@ -245,6 +248,8 @@ impl OAuthService {
             Some(
                 crate::services::jwt::generate_rs256_jwt(
                     username,
+                    &self.settings.web.issuer_url,
+                    client_id,
                     &self.rsa_key,
                     self.settings.jwt.access_token_ttl,
                     nonce_opt,

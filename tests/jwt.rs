@@ -35,8 +35,15 @@ fn test_rsa_key_and_rs256_jwt() {
     let _ = std::fs::remove_file(&key_path);
 
     let priv_key = get_or_create_rsa_key(key_path.to_str().unwrap());
-    let token =
-        generate_rs256_jwt("player3", &priv_key, 3600, Some("my_nonce".to_string())).unwrap();
+    let token = generate_rs256_jwt(
+        "player3",
+        "http://localhost:8080/",
+        "my_client",
+        &priv_key,
+        3600,
+        Some("my_nonce".to_string()),
+    )
+    .unwrap();
 
     let pub_key = RsaPublicKey::from(&priv_key);
     let n = URL_SAFE_NO_PAD.encode(pub_key.n().to_bytes_be());
@@ -44,6 +51,8 @@ fn test_rsa_key_and_rs256_jwt() {
 
     let mut validation = Validation::new(Algorithm::RS256);
     validation.leeway = 60;
+    validation.set_audience(&["my_client"]);
+    validation.set_issuer(&["http://localhost:8080"]);
 
     let decoded = decode::<Claims>(
         &token,
@@ -53,6 +62,8 @@ fn test_rsa_key_and_rs256_jwt() {
     .unwrap();
 
     assert_eq!(decoded.claims.sub, "player3");
+    assert_eq!(decoded.claims.iss.as_deref(), Some("http://localhost:8080"));
+    assert_eq!(decoded.claims.aud.as_deref(), Some("my_client"));
     assert_eq!(decoded.claims.nonce, Some("my_nonce".to_string()));
     let _ = std::fs::remove_file(&key_path);
 }

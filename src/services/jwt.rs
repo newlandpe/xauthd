@@ -17,6 +17,10 @@ pub struct Claims {
     pub exp: usize,
     pub iat: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub iss: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aud: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub nonce: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize)]
@@ -197,6 +201,8 @@ pub fn generate_jwt(
         jti,
         iat: now,
         exp: now + expiration_seconds,
+        iss: None,
+        aud: None,
         nonce: None,
     };
 
@@ -205,8 +211,8 @@ pub fn generate_jwt(
     encode(&header, &claims, &EncodingKey::from_secret(secret.as_ref()))
 }
 
-/// Generates an RS256-signed JWT for `username`, optionally embedding an OIDC
-/// `nonce`, using the given RSA private key.
+/// Generates an RS256-signed JWT for `username`, embedding `iss`, `aud`, and
+/// optionally an OIDC `nonce`, using the given RSA private key.
 ///
 /// # Examples
 ///
@@ -217,11 +223,21 @@ pub fn generate_jwt(
 /// let mut rng = rand_core::OsRng;
 /// let priv_key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
 ///
-/// let token = generate_rs256_jwt("alice", &priv_key, 3600, Some("nonce123".into())).unwrap();
+/// let token = generate_rs256_jwt(
+///     "alice",
+///     "http://localhost:8080",
+///     "my_client",
+///     &priv_key,
+///     3600,
+///     Some("nonce123".into()),
+/// )
+/// .unwrap();
 /// assert!(!token.is_empty());
 /// ```
 pub fn generate_rs256_jwt(
     username: &str,
+    issuer: &str,
+    audience: &str,
     priv_key: &RsaPrivateKey,
     expiration_seconds: usize,
     nonce: Option<String>,
@@ -241,6 +257,8 @@ pub fn generate_rs256_jwt(
         jti,
         iat: now,
         exp: now + expiration_seconds,
+        iss: Some(issuer.trim_end_matches('/').to_owned()),
+        aud: Some(audience.to_owned()),
         nonce,
     };
 
