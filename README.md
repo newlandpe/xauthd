@@ -170,12 +170,14 @@ web_address = "0.0.0.0:8080"
 [web]
 templates_dir = "./templates"
 public_dir = "./public"
+issuer_url = "http://localhost:8080"
 ```
 
 | Key | Description |
 |-----|-------------|
 | `templates_dir` | Path to the directory containing HTML templates (MiniJinja syntax). |
 | `public_dir` | Path to the directory for static assets (CSS, JS, images). Files are served under the `/static/` URL prefix. Leave empty to disable. |
+| `issuer_url` | Public base URL advertised by `/.well-known/openid-configuration` (default: `http://localhost:8080`). |
 
 The daemon will **panic on startup** if `templates_dir` does not exist. Create it before running:
 ```bash
@@ -251,6 +253,9 @@ Returns the OIDC discovery document.
   "issuer": "http://localhost:8080",
   "authorization_endpoint": "http://localhost:8080/authorize",
   "token_endpoint": "http://localhost:8080/token",
+  "userinfo_endpoint": "http://localhost:8080/user",
+  "introspection_endpoint": "http://localhost:8080/introspect",
+  "revocation_endpoint": "http://localhost:8080/revoke",
   "jwks_uri": "http://localhost:8080/jwks",
   "scopes_supported": ["openid", "profile"],
   "response_types_supported": ["code"],
