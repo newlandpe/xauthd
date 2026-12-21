@@ -1,4 +1,5 @@
 use sea_orm::entity::prelude::*;
+use sea_orm::sea_query::{Expr, ExprTrait, Func};
 use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
 
 use crate::db::entities::oauth_clients as oc_entities;
@@ -55,7 +56,10 @@ impl UserRepository {
 
     pub async fn get_user_by_name(&self, username: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
-            .filter(Column::Username.eq(username))
+            .filter(ExprTrait::eq(
+                Func::lower(Expr::col(Column::Username)),
+                username.to_lowercase(),
+            ))
             .one(&self.db)
             .await
     }
@@ -80,6 +84,9 @@ impl UserRepository {
     }
 
     pub async fn create_user(&self, username: &str, hash: &str) -> Result<i64, DbErr> {
+        if self.get_user_by_name(username).await?.is_some() {
+            return Err(DbErr::Custom("User already exists".into()));
+        }
         let new_user = ActiveModel {
             username: Set(username.to_owned()),
             password_hash: Set(hash.to_owned()),
