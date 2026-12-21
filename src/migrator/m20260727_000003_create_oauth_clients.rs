@@ -49,6 +49,7 @@ impl MigrationTrait for Migration {
 
 #[derive(DeriveIden)]
 pub enum OAuthClients {
+    #[sea_orm(iden = "oauth_clients")]
     Table,
     Id,
     ClientId,
