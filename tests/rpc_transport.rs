@@ -162,7 +162,14 @@ async fn rpc_auth_flow_and_scope_round_trip() {
         .write()
         .await
         .insert("req-42".to_string(), tx);
-    let sender = core.clients.read().await.get("pmmp-test").unwrap().clone();
+    let sender = core
+        .clients
+        .read()
+        .await
+        .get("pmmp-test")
+        .unwrap()
+        .sender
+        .clone();
     sender
         .send(CoreCommand {
             r#type: CommandType::FetchScopes as i32,

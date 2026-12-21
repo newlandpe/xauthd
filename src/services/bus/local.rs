@@ -1,23 +1,20 @@
-use crate::protocol::{ClientSender, CoreCommand};
-use std::collections::HashMap;
-use std::sync::Arc;
-use tokio::sync::RwLock;
+use crate::protocol::{ClientMap, CoreCommand};
 
 pub struct LocalBus {
-    clients: Arc<RwLock<HashMap<String, ClientSender>>>,
+    clients: ClientMap,
 }
 
 impl LocalBus {
-    pub fn new(clients: Arc<RwLock<HashMap<String, ClientSender>>>) -> Self {
+    pub fn new(clients: ClientMap) -> Self {
         Self { clients }
     }
 
     pub async fn broadcast(&self, cmd: CoreCommand) -> Result<(), String> {
         let clients_guard = self.clients.read().await;
-        for tx in clients_guard.values() {
+        for entry in clients_guard.values() {
             // We ignore errors here since if a client disconnected,
             // the streaming layer handles removing it.
-            let _ = tx.send(cmd.clone()).await;
+            let _ = entry.sender.send(cmd.clone()).await;
         }
         Ok(())
     }

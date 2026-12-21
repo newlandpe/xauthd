@@ -1,5 +1,5 @@
 use crate::db::UserRepository;
-use crate::protocol::{ClientSender, CommandType, CoreCommand};
+use crate::protocol::{ClientEntry, CommandType, CoreCommand};
 use crate::transport::web::state::AppState;
 use axum::{extract::State, response::IntoResponse, Json};
 use tokio::sync::oneshot;
@@ -43,7 +43,7 @@ pub async fn user_get(
                                     .as_millis()
                             );
                             let clients_guard: tokio::sync::RwLockReadGuard<
-                                std::collections::HashMap<String, ClientSender>,
+                                std::collections::HashMap<String, ClientEntry>,
                             > = state.rpc_clients.read().await;
 
                             if !clients_guard.is_empty() {
@@ -68,8 +68,8 @@ pub async fn user_get(
                                     .insert(request_id.clone(), tx);
 
                                 // Broadcast to all connected Minecraft servers
-                                for client in clients_guard.values() {
-                                    let _ = client.send(cmd.clone()).await;
+                                for entry in clients_guard.values() {
+                                    let _ = entry.sender.send(cmd.clone()).await;
                                 }
 
                                 drop(clients_guard); // Release lock before waiting

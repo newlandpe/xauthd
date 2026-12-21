@@ -3,17 +3,21 @@ pub mod service;
 pub use service::XAuthCoreService;
 
 use crate::protocol::{
-    AuthStepRequest, CoreCommand, EndSessionRequest, EventType, ForcePasswordChangeRequest,
-    OAuthRevokeRequest, OAuthTokenRequest, PlayerInfoRequest, PluginEvent, ServiceError,
-    SessionRequest,
+    constant_time_eq, AuthStepRequest, ClientEntry, CoreCommand, EndSessionRequest, EventType,
+    ForcePasswordChangeRequest, OAuthRevokeRequest, OAuthTokenRequest, PlayerInfoRequest,
+    PluginEvent, ServiceError, SessionRequest,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::io;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
+
+const MAX_RPC_LINE_BYTES: usize = 256 * 1024;
+static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
@@ -53,7 +57,58 @@ pub async fn serve(listener: TcpListener, core: XAuthCoreService) -> io::Result<
     }
 }
 
+async fn read_line_limited<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> io::Result<Option<String>> {
+    let mut buf = Vec::new();
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+
+        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+            if buf.len() + pos > max_bytes {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "NDJSON-RPC line exceeds maximum allowed length",
+                ));
+            }
+            buf.extend_from_slice(&available[..pos]);
+            reader.consume(pos + 1);
+            break;
+        }
+
+        if buf.len() + available.len() > max_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "NDJSON-RPC line exceeds maximum allowed length",
+            ));
+        }
+
+        let len = available.len();
+        buf.extend_from_slice(available);
+        reader.consume(len);
+    }
+
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+fn secret_matches(expected: &str, candidate: Option<&str>) -> bool {
+    match candidate {
+        Some(value) => constant_time_eq(expected.as_bytes(), value.as_bytes()),
+        None => false,
+    }
+}
+
 async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
+    let conn_id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
     let _ = stream.set_nodelay(true);
     let (read_half, mut write_half) = stream.into_split();
 
@@ -84,11 +139,26 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
         }
     });
 
+    let required_secret = core
+        .settings()
+        .network
+        .effective_rpc_secret()
+        .map(str::to_owned);
+    let mut authenticated = required_secret.is_none();
     let mut local_cmd_tx = Some(cmd_tx);
     let mut registered_server_id: Option<String> = None;
-    let mut lines = BufReader::new(read_half).lines();
+    let mut reader = BufReader::new(read_half);
 
-    while let Ok(Some(line)) = lines.next_line().await {
+    loop {
+        let line = match read_line_limited(&mut reader, MAX_RPC_LINE_BYTES).await {
+            Ok(Some(line)) => line,
+            Ok(None) => break,
+            Err(e) => {
+                warn!("Closing NDJSON-RPC connection {}: {}", conn_id, e);
+                break;
+            }
+        };
+
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -104,22 +174,58 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
 
         match msg {
             ClientMessage::Event { event } => {
-                if event.r#type == EventType::ServerStart as i32 && registered_server_id.is_none() {
+                if !authenticated {
+                    if event.r#type == EventType::ServerStart as i32 {
+                        let candidate = serde_json::from_str::<Value>(&event.payload)
+                            .ok()
+                            .and_then(|v| v.get("secret").and_then(Value::as_str).map(str::to_owned));
+                        if let Some(expected) = required_secret.as_deref() {
+                            if secret_matches(expected, candidate.as_deref()) {
+                                authenticated = true;
+                            } else {
+                                warn!(
+                                    "Rejected unauthenticated SERVER_START from server_id='{}' (conn {})",
+                                    event.server_id, conn_id
+                                );
+                                continue;
+                            }
+                        }
+                    } else {
+                        continue;
+                    }
+                }
+
+                if event.r#type == EventType::ServerStart as i32
+                    && registered_server_id.is_none()
+                    && !event.server_id.is_empty()
+                {
                     if let Some(sender) = local_cmd_tx.take() {
                         let id = event.server_id.clone();
-                        core.clients.write().await.insert(id.clone(), sender);
+                        core.clients
+                            .write()
+                            .await
+                            .insert(id.clone(), ClientEntry { conn_id, sender });
                         registered_server_id = Some(id.clone());
-                        info!("Registered NDJSON-RPC streaming channel for server: {}", id);
+                        info!(
+                            "Registered NDJSON-RPC streaming channel for server: {} (conn {})",
+                            id, conn_id
+                        );
                     }
                 } else if event.r#type == EventType::ServerStop as i32 {
-                    core.clients.write().await.remove(&event.server_id);
                     if registered_server_id.as_deref() == Some(event.server_id.as_str()) {
+                        let mut clients = core.clients.write().await;
+                        if clients
+                            .get(&event.server_id)
+                            .is_some_and(|entry| entry.conn_id == conn_id)
+                        {
+                            clients.remove(&event.server_id);
+                        }
                         registered_server_id = None;
+                        info!(
+                            "Server stopped, unregistered NDJSON-RPC channel: {} (conn {})",
+                            event.server_id, conn_id
+                        );
                     }
-                    info!(
-                        "Server stopped, unregistered NDJSON-RPC channel: {}",
-                        event.server_id
-                    );
                 }
 
                 if event.r#type == EventType::ScopeDataResponse as i32 {
@@ -141,6 +247,54 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
                 }
             }
             ClientMessage::Request { id, method, params } => {
+                if method == "Authenticate" {
+                    let response = match required_secret.as_deref() {
+                        None => {
+                            authenticated = true;
+                            ServerMessage::Result {
+                                id,
+                                result: json!({ "authenticated": true }),
+                            }
+                        }
+                        Some(expected) => {
+                            let candidate = params.get("secret").and_then(Value::as_str);
+                            if secret_matches(expected, candidate) {
+                                authenticated = true;
+                                ServerMessage::Result {
+                                    id,
+                                    result: json!({ "authenticated": true }),
+                                }
+                            } else {
+                                ServerMessage::Error {
+                                    id,
+                                    error: RpcError {
+                                        code: ServiceError::CODE_UNAUTHENTICATED,
+                                        message: "Invalid RPC secret".to_string(),
+                                    },
+                                }
+                            }
+                        }
+                    };
+                    if let Ok(encoded) = serde_json::to_string(&response) {
+                        let _ = out_tx.send(encoded).await;
+                    }
+                    continue;
+                }
+
+                if !authenticated {
+                    let response = ServerMessage::Error {
+                        id,
+                        error: RpcError {
+                            code: ServiceError::CODE_UNAUTHENTICATED,
+                            message: "RPC authentication required".to_string(),
+                        },
+                    };
+                    if let Ok(encoded) = serde_json::to_string(&response) {
+                        let _ = out_tx.send(encoded).await;
+                    }
+                    continue;
+                }
+
                 let core_clone = core.clone();
                 let resp_tx = out_tx.clone();
                 tokio::spawn(async move {
@@ -154,11 +308,14 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
     }
 
     if let Some(id) = registered_server_id {
-        core.clients.write().await.remove(&id);
-        info!(
-            "Unregistered NDJSON-RPC streaming channel for server: {}",
-            id
-        );
+        let mut clients = core.clients.write().await;
+        if clients.get(&id).is_some_and(|entry| entry.conn_id == conn_id) {
+            clients.remove(&id);
+            info!(
+                "Unregistered NDJSON-RPC streaming channel for server: {} (conn {})",
+                id, conn_id
+            );
+        }
     }
 
     drop(out_tx);

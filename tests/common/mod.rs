@@ -42,6 +42,7 @@ pub fn get_test_settings() -> Arc<Settings> {
         network: NetworkSettings {
             rpc_address: "".into(),
             web_address: "".into(),
+            rpc_secret: None,
         },
         password_hashing: PasswordHashingSettings {
             algorithm: "BCRYPT".into(),

@@ -3,15 +3,13 @@ pub mod handlers;
 pub mod state;
 pub mod templates;
 
-use crate::protocol::{ClientSender, PendingScopeMap};
+use crate::protocol::{ClientMap, PendingScopeMap};
 use axum::{
     routing::{get, post},
     Router,
 };
 use sea_orm::DatabaseConnection;
-use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::RwLock;
 
 use handlers::{
     authorize::authorize_get,
@@ -28,7 +26,7 @@ use state::AppStateInner;
 pub fn router(
     db: DatabaseConnection,
     settings: Arc<crate::config::Settings>,
-    rpc_clients: Arc<RwLock<HashMap<String, ClientSender>>>,
+    rpc_clients: ClientMap,
     pending_scope_requests: PendingScopeMap,
 ) -> Router {
     let templates_dir = &settings.web.templates_dir;

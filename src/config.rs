@@ -20,6 +20,16 @@ pub struct NetworkSettings {
     #[serde(default = "default_rpc_address")]
     pub rpc_address: String,
     pub web_address: String,
+    #[serde(default)]
+    pub rpc_secret: Option<String>,
+}
+
+impl NetworkSettings {
+    pub fn effective_rpc_secret(&self) -> Option<&str> {
+        self.rpc_secret
+            .as_deref()
+            .filter(|secret| !secret.is_empty())
+    }
 }
 
 fn default_rpc_address() -> String {

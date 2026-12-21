@@ -1,6 +1,6 @@
 use crate::db::UserRepository;
 use crate::protocol::{
-    AuthErrorCode, AuthStepRequest, AuthStepResponse, ClientSender, CommandType, CoreCommand,
+    AuthErrorCode, AuthStepRequest, AuthStepResponse, ClientMap, CommandType, CoreCommand,
     EndSessionRequest, EndSessionResponse, ForcePasswordChangeRequest, ForcePasswordChangeResponse,
     OAuthRevokeRequest, OAuthRevokeResponse, OAuthTokenRequest, OAuthTokenResponse,
     PendingScopeMap, PlayerInfoRequest, PlayerInfoResponse, ServiceError, SessionRequest,
@@ -28,13 +28,17 @@ pub struct XAuthCoreService {
     db: DatabaseConnection,
     settings: Arc<crate::config::Settings>,
     rsa_key: Arc<rsa::RsaPrivateKey>,
-    pub clients: Arc<RwLock<HashMap<String, ClientSender>>>,
+    pub clients: ClientMap,
     pub pending_scope_requests: PendingScopeMap,
     pub rate_limiter: crate::services::rate_limit::RateLimiter,
     pub bus: Arc<crate::services::bus::MessageBus>,
 }
 
 impl XAuthCoreService {
+    pub fn settings(&self) -> &crate::config::Settings {
+        &self.settings
+    }
+
     pub async fn new(
         db: DatabaseConnection,
         settings: Arc<crate::config::Settings>,

@@ -1,18 +1,12 @@
-use crate::protocol::{ClientSender, CoreCommand};
+use crate::protocol::{ClientMap, CoreCommand};
 use fred::prelude::*;
-use std::collections::HashMap;
-use std::sync::Arc;
-use tokio::sync::RwLock;
 
 pub struct RedisBus {
     client: Client,
 }
 
 impl RedisBus {
-    pub async fn new(
-        url: &str,
-        clients: Arc<RwLock<HashMap<String, ClientSender>>>,
-    ) -> Result<Self, String> {
+    pub async fn new(url: &str, clients: ClientMap) -> Result<Self, String> {
         let config = Config::from_url(url).map_err(|e| e.to_string())?;
         let client = Client::new(config, None, None, None);
         let _task = client.connect();
@@ -29,8 +23,8 @@ impl RedisBus {
                 if let Some(bytes) = msg.value.as_bytes() {
                     if let Ok(cmd) = serde_json::from_slice::<CoreCommand>(bytes) {
                         let clients_guard = clients_clone.read().await;
-                        for tx in clients_guard.values() {
-                            let _ = tx.send(cmd.clone()).await;
+                        for entry in clients_guard.values() {
+                            let _ = entry.sender.send(cmd.clone()).await;
                         }
                     }
                 }

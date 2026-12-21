@@ -4,7 +4,26 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot, RwLock};
 
 pub type ClientSender = mpsc::Sender<CoreCommand>;
+
+#[derive(Debug, Clone)]
+pub struct ClientEntry {
+    pub conn_id: u64,
+    pub sender: ClientSender,
+}
+
+pub type ClientMap = Arc<RwLock<HashMap<String, ClientEntry>>>;
 pub type PendingScopeMap = Arc<RwLock<HashMap<String, oneshot::Sender<String>>>>;
+
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = a.len() ^ b.len();
+    let max_len = a.len().max(b.len());
+    for i in 0..max_len {
+        let ab = if i < a.len() { a[i] } else { 0 };
+        let bb = if i < b.len() { b[i] } else { 0 };
+        diff |= (ab ^ bb) as usize;
+    }
+    diff == 0
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceError {
