@@ -218,3 +218,28 @@ async fn test_username_case_insensitive_lookup_and_uniqueness() {
         "case-variant duplicate username should be rejected"
     );
 }
+
+#[tokio::test]
+async fn test_validate_legacy_plaintext_oauth_client_secret() {
+    use sea_orm::{ActiveModelTrait, Set};
+    let db = setup_test_db().await;
+
+    let legacy = xauth_core::db::entities::oauth_clients::ActiveModel {
+        name: Set("Legacy Client".to_owned()),
+        client_id: Set("legacy_id".to_owned()),
+        client_secret: Set("legacy_plain_secret".to_owned()),
+        redirect_uris: Set("http://localhost/cb".to_owned()),
+        ..Default::default()
+    };
+    legacy.insert(&db).await.unwrap();
+
+    let repo = UserRepository::new(db);
+    assert!(repo
+        .validate_oauth_client("legacy_id", "legacy_plain_secret")
+        .await
+        .unwrap());
+    assert!(!repo
+        .validate_oauth_client("legacy_id", "wrong_secret")
+        .await
+        .unwrap());
+}

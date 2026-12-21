@@ -251,3 +251,289 @@ async fn rpc_auth_flow_and_scope_round_trip() {
 
     server_task.abort();
 }
+
+async fn spawn_test_server(
+    rpc_secret: Option<&str>,
+) -> (
+    std::net::SocketAddr,
+    Arc<XAuthCoreService>,
+    tokio::task::JoinHandle<()>,
+) {
+    let db = common::setup_test_db().await;
+    let mut raw_settings = (*common::get_test_settings()).clone();
+    raw_settings.network.rpc_secret = rpc_secret.map(String::from);
+    raw_settings.auth_flow.register_chain = vec!["register".to_string()];
+    let settings = Arc::new(raw_settings);
+    let rsa_key = Arc::new(xauth_core::services::jwt::get_or_create_rsa_key(
+        &settings.jwt.rsa_private_key_path,
+    ));
+    let core = Arc::new(XAuthCoreService::new(db, settings, rsa_key).await);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let core_for_server = (*core).clone();
+    let server_task = tokio::spawn(async move {
+        let _ = xauth_core::transport::rpc::serve(listener, core_for_server).await;
+    });
+
+    (addr, core, server_task)
+}
+
+#[tokio::test]
+async fn rpc_secret_auth_and_hijack_protection() {
+    let (addr, core, server_task) = spawn_test_server(Some("top-secret")).await;
+
+    // Connection A authenticates via Authenticate RPC and registers server "lobby-1"
+    let stream_a = TcpStream::connect(addr).await.unwrap();
+    let (read_a, mut write_a) = stream_a.into_split();
+    let mut lines_a = BufReader::new(read_a).lines();
+
+    // Unauthenticated RPC must be rejected
+    send_json(
+        &mut write_a,
+        json!({
+            "id": 1,
+            "method": "GetPlayerInfo",
+            "params": { "target_username": "nobody", "requestor_id": "test" }
+        }),
+    )
+    .await;
+    let unauth_resp = read_json(&mut lines_a).await;
+    assert_eq!(
+        unauth_resp["error"]["code"],
+        xauth_core::protocol::ServiceError::CODE_UNAUTHENTICATED
+    );
+
+    // Wrong secret must be rejected
+    send_json(
+        &mut write_a,
+        json!({ "id": 2, "method": "Authenticate", "params": { "secret": "wrong" } }),
+    )
+    .await;
+    let wrong_resp = read_json(&mut lines_a).await;
+    assert_eq!(
+        wrong_resp["error"]["code"],
+        xauth_core::protocol::ServiceError::CODE_UNAUTHENTICATED
+    );
+
+    // Valid Authenticate RPC succeeds
+    send_json(
+        &mut write_a,
+        json!({ "id": 3, "method": "Authenticate", "params": { "secret": "top-secret" } }),
+    )
+    .await;
+    let ok_resp = read_json(&mut lines_a).await;
+    assert_eq!(ok_resp["result"]["authenticated"], true);
+
+    send_json(
+        &mut write_a,
+        json!({ "event": { "server_id": "lobby-1", "type": EventType::ServerStart as i32 } }),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(core.clients.read().await.contains_key("lobby-1"));
+
+    // Connection B authenticates via SERVER_START payload secret and tries to stop "lobby-1"
+    let stream_b = TcpStream::connect(addr).await.unwrap();
+    let (_read_b, mut write_b) = stream_b.into_split();
+    send_json(
+        &mut write_b,
+        json!({
+            "event": {
+                "server_id": "survival-1",
+                "type": EventType::ServerStart as i32,
+                "payload": json!({ "secret": "top-secret" }).to_string()
+            }
+        }),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(core.clients.read().await.contains_key("survival-1"));
+
+    // Hijack attempt must be ignored
+    send_json(
+        &mut write_b,
+        json!({ "event": { "server_id": "lobby-1", "type": EventType::ServerStop as i32 } }),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(core.clients.read().await.contains_key("lobby-1"));
+
+    server_task.abort();
+}
+
+#[tokio::test]
+async fn rpc_reconnect_does_not_drop_new_connection() {
+    let (addr, core, server_task) = spawn_test_server(None).await;
+
+    let stream_old = TcpStream::connect(addr).await.unwrap();
+    let (_read_old, mut write_old) = stream_old.into_split();
+    send_json(
+        &mut write_old,
+        json!({ "event": { "server_id": "lobby-1", "type": EventType::ServerStart as i32 } }),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let old_conn_id = core.clients.read().await.get("lobby-1").unwrap().conn_id;
+
+    let stream_new = TcpStream::connect(addr).await.unwrap();
+    let (_read_new, mut write_new) = stream_new.into_split();
+    send_json(
+        &mut write_new,
+        json!({ "event": { "server_id": "lobby-1", "type": EventType::ServerStart as i32 } }),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let new_conn_id = core.clients.read().await.get("lobby-1").unwrap().conn_id;
+    assert_ne!(old_conn_id, new_conn_id);
+
+    // Dropping old socket must leave new socket registered
+    drop(write_old);
+    drop(_read_old);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let current = core.clients.read().await.get("lobby-1").cloned();
+    assert!(current.is_some());
+    assert_eq!(current.unwrap().conn_id, new_conn_id);
+
+    server_task.abort();
+}
+
+#[tokio::test]
+async fn rpc_multi_server_scope_aggregation_and_empty_fast_completion() {
+    let (addr, core, server_task) = spawn_test_server(None).await;
+
+    let stream_a = TcpStream::connect(addr).await.unwrap();
+    let (_read_a, mut write_a) = stream_a.into_split();
+    send_json(
+        &mut write_a,
+        json!({ "event": { "server_id": "lobby-1", "type": EventType::ServerStart as i32 } }),
+    )
+    .await;
+
+    let stream_b = TcpStream::connect(addr).await.unwrap();
+    let (_read_b, mut write_b) = stream_b.into_split();
+    send_json(
+        &mut write_b,
+        json!({ "event": { "server_id": "survival-1", "type": EventType::ServerStart as i32 } }),
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    // 1. Merge distinct scopes from two servers
+    let (tx, rx) = oneshot::channel::<serde_json::Map<String, Value>>();
+    core.pending_scope_requests.write().await.insert(
+        "req-merge".to_string(),
+        PendingScopeRequest {
+            requested_scopes: ["ranks", "economy"].into_iter().map(String::from).collect(),
+            expected_servers: ["lobby-1", "survival-1"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            responded_servers: HashSet::new(),
+            merged_data: serde_json::Map::new(),
+            notify: Some(tx),
+        },
+    );
+
+    send_json(
+        &mut write_a,
+        json!({
+            "event": {
+                "server_id": "lobby-1",
+                "type": EventType::ScopeDataResponse as i32,
+                "username": "alice",
+                "payload": json!({"request_id": "req-merge", "data": {"ranks": "Owner"}}).to_string()
+            }
+        }),
+    )
+    .await;
+    send_json(
+        &mut write_b,
+        json!({
+            "event": {
+                "server_id": "survival-1",
+                "type": EventType::ScopeDataResponse as i32,
+                "username": "alice",
+                "payload": json!({"request_id": "req-merge", "data": {"economy": 500}}).to_string()
+            }
+        }),
+    )
+    .await;
+
+    let merged = tokio::time::timeout(std::time::Duration::from_millis(500), rx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(merged["ranks"], "Owner");
+    assert_eq!(merged["economy"], 500);
+
+    // 2. All servers replying {} completes immediately without waiting for timeout
+    let (tx_empty, rx_empty) = oneshot::channel::<serde_json::Map<String, Value>>();
+    core.pending_scope_requests.write().await.insert(
+        "req-empty".to_string(),
+        PendingScopeRequest {
+            requested_scopes: ["unknown"].into_iter().map(String::from).collect(),
+            expected_servers: ["lobby-1", "survival-1"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            responded_servers: HashSet::new(),
+            merged_data: serde_json::Map::new(),
+            notify: Some(tx_empty),
+        },
+    );
+
+    send_json(
+        &mut write_a,
+        json!({
+            "event": {
+                "server_id": "lobby-1",
+                "type": EventType::ScopeDataResponse as i32,
+                "username": "alice",
+                "payload": json!({"request_id": "req-empty", "data": {}}).to_string()
+            }
+        }),
+    )
+    .await;
+    send_json(
+        &mut write_b,
+        json!({
+            "event": {
+                "server_id": "survival-1",
+                "type": EventType::ScopeDataResponse as i32,
+                "username": "alice",
+                "payload": json!({"request_id": "req-empty", "data": {}}).to_string()
+            }
+        }),
+    )
+    .await;
+
+    let empty = tokio::time::timeout(std::time::Duration::from_millis(500), rx_empty)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(empty.is_empty());
+
+    server_task.abort();
+}
+
+#[tokio::test]
+async fn rpc_closes_connection_on_oversized_line() {
+    let (addr, _core, server_task) = spawn_test_server(None).await;
+
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let (read_half, mut write_half) = stream.into_split();
+    let mut lines = BufReader::new(read_half).lines();
+
+    let oversized = vec![b'a'; (256 * 1024) + 128];
+    let _ = write_half.write_all(&oversized).await;
+    let _ = write_half.write_all(b"\n").await;
+    let _ = write_half.flush().await;
+
+    let next = tokio::time::timeout(std::time::Duration::from_secs(2), lines.next_line())
+        .await
+        .unwrap();
+    assert!(matches!(next, Ok(None) | Err(_)));
+
+    server_task.abort();
+}
