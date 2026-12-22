@@ -90,7 +90,7 @@ required = false
 
 [auth_flow]
 # Order of authentication steps for players who are not registered yet
-register_chain = ["captcha", "register"]
+register_chain = ["register"]
 # Order of authentication steps for players who are already registered
 login_chain = ["password", "totp"]
 # Number of failed attempts allowed per step before the player is kicked
