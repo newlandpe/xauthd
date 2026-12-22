@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "XAuth Core Authentication Daemon"
 authors = ["Serhii Cherneha"]
 license-file = "LICENSE"
-repository = "https://github.com/xauth-ecosystem/xauthd"
+repository = "https://github.com/newlandpe/xauthd"
 edition = "2021"
 publish = false
 
