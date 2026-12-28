@@ -3,8 +3,8 @@ use crate::protocol::{
     AuthErrorCode, AuthStepRequest, AuthStepResponse, BindProxySessionRequest, ClientMap,
     CommandType, CoreCommand, EndSessionRequest, EndSessionResponse, ForcePasswordChangeRequest,
     ForcePasswordChangeResponse, OAuthRevokeRequest, OAuthRevokeResponse, OAuthTokenRequest,
-    OAuthTokenResponse, PendingScopeMap, PlayerInfoRequest, PlayerInfoResponse, ServiceError,
-    SessionRequest, SessionResponse,
+    OAuthTokenResponse, PendingScopeMap, PlayerInfoRequest, PlayerInfoResponse,
+    ProxySessionRequest, ServiceError, SessionRequest, SessionResponse,
 };
 use sea_orm::DatabaseConnection;
 use std::collections::HashMap;
@@ -201,6 +201,61 @@ impl XAuthCoreService {
         } else {
             SessionResponse::default()
         })
+    }
+
+    async fn proxy_session(
+        &self,
+        req: &ProxySessionRequest,
+    ) -> Result<Option<(i64, SessionResponse)>, ServiceError> {
+        req.validate()?;
+        let repo = UserRepository::new(self.db.clone());
+        let Some(row) = repo
+            .sessions()
+            .by_connection(&req.connection_id)
+            .await
+            .map_err(|_| ServiceError::internal("Could not read proxy session"))?
+        else {
+            return Ok(None);
+        };
+        let sessions = crate::services::session::SessionService::new(repo, self.settings.clone());
+        let result = sessions.validate_record(&row, &req.ip_address).await;
+        if !result.is_valid || !result.username.eq_ignore_ascii_case(&req.username) {
+            return Ok(None);
+        }
+        Ok(Some((
+            row.id,
+            SessionResponse {
+                is_valid: true,
+                username: result.username,
+                expires_at: result.expires_at,
+            },
+        )))
+    }
+
+    pub async fn resume_proxy_session(
+        &self,
+        req: ProxySessionRequest,
+    ) -> Result<SessionResponse, ServiceError> {
+        Ok(self
+            .proxy_session(&req)
+            .await?
+            .map(|(_, session)| session)
+            .unwrap_or_default())
+    }
+
+    pub async fn end_proxy_session(
+        &self,
+        req: ProxySessionRequest,
+    ) -> Result<EndSessionResponse, ServiceError> {
+        let Some((id, _)) = self.proxy_session(&req).await? else {
+            return Ok(EndSessionResponse { success: false });
+        };
+        let success = UserRepository::new(self.db.clone())
+            .sessions()
+            .delete_binding(id, &req.connection_id)
+            .await
+            .map_err(|_| ServiceError::internal("Could not revoke proxy session"))?;
+        Ok(EndSessionResponse { success })
     }
 
     pub async fn end_session(

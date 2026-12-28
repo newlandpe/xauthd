@@ -5,7 +5,8 @@ pub use service::XAuthCoreService;
 use crate::protocol::{
     constant_time_eq, AuthStepRequest, BindProxySessionRequest, ClientEntry, CoreCommand,
     EndSessionRequest, EventType, ForcePasswordChangeRequest, OAuthRevokeRequest,
-    OAuthTokenRequest, PlayerInfoRequest, PluginEvent, ServiceError, SessionRequest,
+    OAuthTokenRequest, PlayerInfoRequest, PluginEvent, ProxySessionRequest, ServiceError,
+    SessionRequest,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -322,7 +323,9 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
 
                 // A fingerprint is public. Only authenticated backends can assert
                 // that it came from a trusted proxy connection.
-                let proxy_request = method == "BindProxySession";
+                let proxy_request =
+                    matches!(method.as_str(), "BindProxySession" | "ResumeProxySession")
+                        || (method == "EndSession" && params.get("connection_id").is_some());
                 if !authenticated || (proxy_request && required_secret.is_none()) {
                     let response = ServerMessage::Error {
                         id,
@@ -383,6 +386,16 @@ async fn dispatch_request(
             Ok(req) => to_message(id, core.bind_proxy_session(req).await),
             Err(e) => invalid_params(id, e),
         },
+        "ResumeProxySession" => match serde_json::from_value::<ProxySessionRequest>(params) {
+            Ok(req) => to_message(id, core.resume_proxy_session(req).await),
+            Err(e) => invalid_params(id, e),
+        },
+        "EndSession" if params.get("connection_id").is_some() => {
+            match serde_json::from_value::<ProxySessionRequest>(params) {
+                Ok(req) => to_message(id, core.end_proxy_session(req).await),
+                Err(e) => invalid_params(id, e),
+            }
+        }
         "ValidateSession" => match serde_json::from_value::<SessionRequest>(params) {
             Ok(req) => to_message(id, core.validate_session(req).await),
             Err(e) => invalid_params(id, e),

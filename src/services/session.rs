@@ -71,6 +71,14 @@ impl SessionService {
             return invalid_session();
         };
 
+        self.validate_record(&session, ip_address).await
+    }
+
+    pub(crate) async fn validate_record(
+        &self,
+        session: &crate::db::entities::sessions::Model,
+        ip_address: &str,
+    ) -> SessionValidation {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -87,7 +95,10 @@ impl SessionService {
             return invalid_session();
         }
 
-        let claims = match crate::services::jwt::validate_jwt(token, &self.settings.jwt.secret) {
+        let claims = match crate::services::jwt::validate_jwt(
+            &session.session_token,
+            &self.settings.jwt.secret,
+        ) {
             Ok(claims) => claims,
             Err(_) => return invalid_session(),
         };

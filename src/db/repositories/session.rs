@@ -71,6 +71,15 @@ impl SessionRepository {
         Ok(true)
     }
 
+    pub async fn delete_binding(&self, id: i64, connection: &str) -> Result<bool, DbErr> {
+        let deleted = Entity::delete_many()
+            .filter(Column::Id.eq(id))
+            .filter(Column::ProxyConnection.eq(connection))
+            .exec(&self.db)
+            .await?;
+        Ok(deleted.rows_affected == 1)
+    }
+
     pub async fn delete(&self, token: &str) -> Result<(), DbErr> {
         if let Some(session) = self.get(token).await? {
             Entity::delete_by_id(session.id).exec(&self.db).await?;
