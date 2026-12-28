@@ -96,7 +96,10 @@ impl SessionService {
             return invalid_session();
         };
 
-        if user.is_banned || user.must_change_password {
+        if user.is_banned
+            || user.must_change_password
+            || !user.username.eq_ignore_ascii_case(&claims.sub)
+        {
             return invalid_session();
         }
 

@@ -1,10 +1,10 @@
 use crate::db::UserRepository;
 use crate::protocol::{
-    AuthErrorCode, AuthStepRequest, AuthStepResponse, ClientMap, CommandType, CoreCommand,
-    EndSessionRequest, EndSessionResponse, ForcePasswordChangeRequest, ForcePasswordChangeResponse,
-    OAuthRevokeRequest, OAuthRevokeResponse, OAuthTokenRequest, OAuthTokenResponse,
-    PendingScopeMap, PlayerInfoRequest, PlayerInfoResponse, ServiceError, SessionRequest,
-    SessionResponse,
+    AuthErrorCode, AuthStepRequest, AuthStepResponse, BindProxySessionRequest, ClientMap,
+    CommandType, CoreCommand, EndSessionRequest, EndSessionResponse, ForcePasswordChangeRequest,
+    ForcePasswordChangeResponse, OAuthRevokeRequest, OAuthRevokeResponse, OAuthTokenRequest,
+    OAuthTokenResponse, PendingScopeMap, PlayerInfoRequest, PlayerInfoResponse, ServiceError,
+    SessionRequest, SessionResponse,
 };
 use sea_orm::DatabaseConnection;
 use std::collections::HashMap;
@@ -169,6 +169,37 @@ impl XAuthCoreService {
             is_valid: result.is_valid,
             username: result.username,
             expires_at: result.expires_at,
+        })
+    }
+
+    pub async fn bind_proxy_session(
+        &self,
+        req: BindProxySessionRequest,
+    ) -> Result<SessionResponse, ServiceError> {
+        req.connection.validate()?;
+        let validated = self
+            .validate_session(SessionRequest {
+                session_token: req.session_token.clone(),
+                ip_address: req.connection.ip_address,
+            })
+            .await?;
+        if !validated.is_valid
+            || !validated
+                .username
+                .eq_ignore_ascii_case(&req.connection.username)
+        {
+            return Ok(SessionResponse::default());
+        }
+
+        let bound = UserRepository::new(self.db.clone())
+            .sessions()
+            .bind_connection(&req.session_token, &req.connection.connection_id)
+            .await
+            .map_err(|_| ServiceError::internal("Could not bind proxy session"))?;
+        Ok(if bound {
+            validated
+        } else {
+            SessionResponse::default()
         })
     }
 

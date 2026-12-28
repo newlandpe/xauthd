@@ -3,9 +3,9 @@ pub mod service;
 pub use service::XAuthCoreService;
 
 use crate::protocol::{
-    constant_time_eq, AuthStepRequest, ClientEntry, CoreCommand, EndSessionRequest, EventType,
-    ForcePasswordChangeRequest, OAuthRevokeRequest, OAuthTokenRequest, PlayerInfoRequest,
-    PluginEvent, ServiceError, SessionRequest,
+    constant_time_eq, AuthStepRequest, BindProxySessionRequest, ClientEntry, CoreCommand,
+    EndSessionRequest, EventType, ForcePasswordChangeRequest, OAuthRevokeRequest,
+    OAuthTokenRequest, PlayerInfoRequest, PluginEvent, ServiceError, SessionRequest,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -320,7 +320,10 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
                     continue;
                 }
 
-                if !authenticated {
+                // A fingerprint is public. Only authenticated backends can assert
+                // that it came from a trusted proxy connection.
+                let proxy_request = method == "BindProxySession";
+                if !authenticated || (proxy_request && required_secret.is_none()) {
                     let response = ServerMessage::Error {
                         id,
                         error: RpcError {
@@ -374,6 +377,10 @@ async fn dispatch_request(
     match method {
         "ProcessAuthStep" => match serde_json::from_value::<AuthStepRequest>(params) {
             Ok(req) => to_message(id, core.process_auth_step(req).await),
+            Err(e) => invalid_params(id, e),
+        },
+        "BindProxySession" => match serde_json::from_value::<BindProxySessionRequest>(params) {
+            Ok(req) => to_message(id, core.bind_proxy_session(req).await),
             Err(e) => invalid_params(id, e),
         },
         "ValidateSession" => match serde_json::from_value::<SessionRequest>(params) {

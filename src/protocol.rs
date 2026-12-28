@@ -122,6 +122,40 @@ pub struct AuthStepResponse {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ProxySessionRequest {
+    pub username: String,
+    pub connection_id: String,
+    pub ip_address: String,
+}
+
+impl ProxySessionRequest {
+    pub fn validate(&self) -> Result<(), ServiceError> {
+        if self.connection_id.len() != 64
+            || !self
+                .connection_id
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || self.username.trim().is_empty()
+            || self.ip_address.parse::<std::net::IpAddr>().is_err()
+        {
+            return Err(ServiceError {
+                code: ServiceError::CODE_INVALID_ARGUMENT,
+                message: "Invalid proxy connection, username or IP address".into(),
+            });
+        }
+        Ok(())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct BindProxySessionRequest {
+    #[serde(flatten)]
+    pub connection: ProxySessionRequest,
+    pub session_token: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SessionRequest {
     pub session_token: String,
     pub ip_address: String,
