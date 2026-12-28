@@ -1,5 +1,5 @@
 use sea_orm::entity::prelude::*;
-use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
+use sea_orm::{ActiveModelTrait, DatabaseConnection, Set, TransactionTrait};
 
 use crate::db::entities::sessions::{ActiveModel, Column, Entity, Model};
 
@@ -40,6 +40,35 @@ impl SessionRepository {
             .filter(Column::SessionToken.eq(token))
             .one(&self.db)
             .await
+    }
+
+    pub async fn by_connection(&self, connection: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::ProxyConnection.eq(connection))
+            .one(&self.db)
+            .await
+    }
+
+    // Replace the previous binding atomically. A concurrent logout must never
+    // recreate a deleted session or leave a half-completed transfer.
+    pub async fn bind_connection(&self, token: &str, connection: &str) -> Result<bool, DbErr> {
+        let txn = self.db.begin().await?;
+        Entity::update_many()
+            .col_expr(Column::ProxyConnection, Expr::value(Option::<String>::None))
+            .filter(Column::ProxyConnection.eq(connection))
+            .exec(&txn)
+            .await?;
+        let result = Entity::update_many()
+            .col_expr(Column::ProxyConnection, Expr::value(connection.to_owned()))
+            .filter(Column::SessionToken.eq(token))
+            .exec(&txn)
+            .await?;
+        if result.rows_affected != 1 {
+            txn.rollback().await?;
+            return Ok(false);
+        }
+        txn.commit().await?;
+        Ok(true)
     }
 
     pub async fn delete(&self, token: &str) -> Result<(), DbErr> {

@@ -1,6 +1,6 @@
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::{Expr, ExprTrait, Func};
-use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
+use sea_orm::{ActiveModelTrait, DatabaseConnection, Set, TransactionTrait};
 
 use crate::db::entities::oauth_clients as oc_entities;
 use crate::db::entities::oauth_tokens as ot_entities;
@@ -138,14 +138,27 @@ impl UserRepository {
         Ok(())
     }
 
+    async fn update_and_revoke(&self, user_id: i64, update: ActiveModel) -> Result<(), DbErr> {
+        let txn = self.db.begin().await?;
+        update.update(&txn).await?;
+        s_entities::Entity::delete_many()
+            .filter(s_entities::Column::UserId.eq(user_id))
+            .exec(&txn)
+            .await?;
+        txn.commit().await
+    }
+
     pub async fn set_must_change_password(&self, user_id: i64, val: bool) -> Result<(), DbErr> {
         let update = ActiveModel {
             id: Set(user_id),
             must_change_password: Set(val),
             ..Default::default()
         };
-        update.update(&self.db).await?;
-        Ok(())
+        if !val {
+            update.update(&self.db).await?;
+            return Ok(());
+        }
+        self.update_and_revoke(user_id, update).await
     }
 
     pub async fn update_password(&self, user_id: i64, new_hash: &str) -> Result<(), DbErr> {
@@ -155,8 +168,7 @@ impl UserRepository {
             failed_attempts: Set(0),
             ..Default::default()
         };
-        update.update(&self.db).await?;
-        Ok(())
+        self.update_and_revoke(user_id, update).await
     }
 
     pub async fn set_banned(&self, user_id: i64, val: bool) -> Result<(), DbErr> {
@@ -165,8 +177,11 @@ impl UserRepository {
             is_banned: Set(val),
             ..Default::default()
         };
-        update.update(&self.db).await?;
-        Ok(())
+        if !val {
+            update.update(&self.db).await?;
+            return Ok(());
+        }
+        self.update_and_revoke(user_id, update).await
     }
 
     pub async fn blacklist_token(&self, token_jti: &str, expires_at: i64) -> Result<(), DbErr> {

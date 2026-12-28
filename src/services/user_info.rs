@@ -49,7 +49,10 @@ impl UserInfoService {
     pub async fn force_password_change(&self, target_username: &str) -> Result<bool, String> {
         match self.repo.get_user_by_name(target_username).await {
             Ok(Some(user)) => {
-                self.repo.set_must_change_password(user.id, true).await.ok();
+                self.repo
+                    .set_must_change_password(user.id, true)
+                    .await
+                    .map_err(|_| "Database error".to_owned())?;
                 Ok(true)
             }
             Ok(None) => Ok(false),

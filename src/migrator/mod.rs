@@ -7,6 +7,7 @@ mod m20260727_000004_create_sessions_table;
 mod m20260727_000005_create_oauth_tokens_table;
 mod m20260729_000006_add_totp_secret;
 mod m20261221_000007_add_oauth_client_name;
+mod m20261228_000008_add_proxy_connection;
 
 pub struct Migrator;
 
@@ -21,6 +22,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20260727_000005_create_oauth_tokens_table::Migration),
             Box::new(m20260729_000006_add_totp_secret::Migration),
             Box::new(m20261221_000007_add_oauth_client_name::Migration),
+            Box::new(m20261228_000008_add_proxy_connection::Migration),
         ]
     }
 }

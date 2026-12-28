@@ -8,6 +8,8 @@ pub struct Model {
     pub user_id: i64,
     #[sea_orm(unique)]
     pub session_token: String,
+    #[sea_orm(unique)]
+    pub proxy_connection: Option<String>,
     pub ip_address: String,
     pub created_at: i64,
     pub expires_at: i64,
