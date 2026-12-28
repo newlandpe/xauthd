@@ -1107,3 +1107,122 @@ async fn test_force_password_change_user_not_found() {
     let resp = service.force_password_change(req).await.unwrap();
     assert!(!resp.success);
 }
+
+#[tokio::test]
+async fn proxy_session_checks_identity_rebinding_and_revocation() {
+    use xauth_core::protocol::{BindProxySessionRequest, ProxySessionRequest};
+    let (repo, service, token) =
+        setup_session_service(SessionIpCheckMode::Strict, "Alex", "192.0.2.1").await;
+    let req = ProxySessionRequest {
+        username: "alex".into(),
+        ip_address: "192.0.2.1".into(),
+        connection_id: "a".repeat(64),
+    };
+    let bind = |connection| {
+        service.bind_proxy_session(BindProxySessionRequest {
+            connection,
+            session_token: token.clone(),
+        })
+    };
+    assert!(bind(ProxySessionRequest {
+        connection_id: "short".into(),
+        ..req.clone()
+    })
+    .await
+    .is_err());
+    let other = ProxySessionRequest {
+        username: "Bob".into(),
+        ..req.clone()
+    };
+    assert!(!bind(other.clone()).await.unwrap().is_valid);
+    assert!(bind(req.clone()).await.unwrap().is_valid);
+    assert!(bind(req.clone()).await.unwrap().is_valid);
+    for invalid in [
+        other,
+        ProxySessionRequest {
+            ip_address: "192.0.2.2".into(),
+            ..req.clone()
+        },
+        ProxySessionRequest {
+            connection_id: "b".repeat(64),
+            ..req.clone()
+        },
+    ] {
+        assert!(
+            !service
+                .resume_proxy_session(invalid.clone())
+                .await
+                .unwrap()
+                .is_valid
+        );
+        assert!(!service.end_proxy_session(invalid).await.unwrap().success);
+    }
+    let next = ProxySessionRequest {
+        connection_id: "c".repeat(64),
+        ..req.clone()
+    };
+    assert!(bind(next.clone()).await.unwrap().is_valid);
+    assert!(!service.resume_proxy_session(req).await.unwrap().is_valid);
+    assert!(
+        service
+            .resume_proxy_session(next.clone())
+            .await
+            .unwrap()
+            .is_valid
+    );
+    let user = repo.get_user_by_name("Alex").await.unwrap().unwrap();
+    repo.set_must_change_password(user.id, true).await.unwrap();
+    repo.set_must_change_password(user.id, false).await.unwrap();
+    assert!(
+        !service
+            .resume_proxy_session(next.clone())
+            .await
+            .unwrap()
+            .is_valid
+    );
+    assert!(!bind(next.clone()).await.unwrap().is_valid);
+    repo.create_session(user.id, &token, "192.0.2.1", 3600)
+        .await
+        .unwrap();
+    assert!(bind(next.clone()).await.unwrap().is_valid);
+    repo.set_banned(user.id, true).await.unwrap();
+    repo.set_banned(user.id, false).await.unwrap();
+    assert!(
+        !service
+            .resume_proxy_session(next.clone())
+            .await
+            .unwrap()
+            .is_valid
+    );
+    repo.create_session(user.id, &token, "192.0.2.1", -1)
+        .await
+        .unwrap();
+    assert!(!bind(next).await.unwrap().is_valid);
+}
+
+#[tokio::test]
+async fn proxy_session_migration_preserves_existing_tokens() {
+    use sea_orm_migration::MigratorTrait;
+    use xauth_core::migrator::Migrator;
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    Migrator::up(&db, Some(7)).await.unwrap();
+    let repo = UserRepository::new(db.clone());
+    repo.create_user("Alex", "hash").await.unwrap();
+    let user = repo.get_user_by_name("Alex").await.unwrap().unwrap();
+    use sea_orm::ConnectionTrait;
+    db.execute_unprepared(&format!("INSERT INTO sessions (user_id, session_token, ip_address, created_at, expires_at) VALUES ({}, 'old', '127.0.0.1', 1, 2)",user.id)).await.unwrap();
+    Migrator::up(&db, None).await.unwrap();
+    assert!(repo
+        .get_session("old")
+        .await
+        .unwrap()
+        .unwrap()
+        .proxy_connection
+        .is_none());
+    assert!(repo
+        .sessions()
+        .bind_connection("old", &"a".repeat(64))
+        .await
+        .unwrap());
+    Migrator::down(&db, Some(1)).await.unwrap();
+}

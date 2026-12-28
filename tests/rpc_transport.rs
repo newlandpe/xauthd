@@ -537,3 +537,78 @@ async fn rpc_closes_connection_on_oversized_line() {
 
     server_task.abort();
 }
+
+#[tokio::test]
+async fn proxy_session_round_trip_across_two_backends() {
+    let (addr, _, task) = spawn_test_server(Some("proxy-test")).await;
+    let (a, mut lobby) = TcpStream::connect(addr).await.unwrap().into_split();
+    let (b, mut survival) = TcpStream::connect(addr).await.unwrap().into_split();
+    let mut a = BufReader::new(a).lines();
+    let mut b = BufReader::new(b).lines();
+    let auth = json!({"id":1,"method":"Authenticate","params":{"secret":"proxy-test"}});
+    send_json(&mut lobby, auth.clone()).await;
+    assert_eq!(read_json(&mut a).await["result"]["authenticated"], true);
+    let mut login = json!({"id":2,"method":"ProcessAuthStep","params":{
+        "username":"Alex","ip_address":"192.0.2.10","server_id":"lobby-1","step_type":"init"
+    }});
+    send_json(&mut lobby, login.clone()).await;
+    let init = read_json(&mut a).await;
+    login["params"]["flow_token"] = init["result"]["flow_token"].clone();
+    login["params"]["step_type"] = json!("register");
+    login["params"]["input_data"] = json!("pass1234");
+    send_json(&mut lobby, login).await;
+    let token = read_json(&mut a).await["result"]["session_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let params =
+        json!({"username":"Alex","ip_address":"192.0.2.10","connection_id":"a".repeat(64)});
+    let mut bind = json!({"id":3,"method":"BindProxySession","params":params});
+    bind["params"]["session_token"] = json!(token);
+    send_json(&mut lobby, bind).await;
+    let bound = read_json(&mut a).await;
+    assert_eq!(bound["result"]["is_valid"], true);
+
+    let resume = json!({"id":4,"method":"ResumeProxySession","params":params});
+    send_json(&mut survival, resume.clone()).await;
+    assert_eq!(read_json(&mut b).await["error"]["code"], 16);
+    send_json(&mut survival, auth).await;
+    assert_eq!(read_json(&mut b).await["result"]["authenticated"], true);
+    send_json(&mut survival, resume.clone()).await;
+    let resumed = read_json(&mut b).await;
+    assert_eq!(resumed["result"], bound["result"]);
+    assert!(resumed["result"].get("session_token").is_none());
+
+    send_json(
+        &mut survival,
+        json!({"id":5,"method":"EndSession","params":params}),
+    )
+    .await;
+    assert_eq!(read_json(&mut b).await["result"]["success"], true);
+    send_json(&mut lobby, resume).await;
+    assert_eq!(read_json(&mut a).await["result"]["is_valid"], false);
+    send_json(
+        &mut lobby,
+        json!({"id":6,"method":"ValidateSession","params":{
+        "session_token":token,"ip_address":"192.0.2.10"}}),
+    )
+    .await;
+    assert_eq!(read_json(&mut a).await["result"]["is_valid"], false);
+    task.abort();
+}
+
+#[tokio::test]
+async fn proxy_session_requires_configured_secret() {
+    let (addr, _, task) = spawn_test_server(None).await;
+    let (read, mut write) = TcpStream::connect(addr).await.unwrap().into_split();
+    let mut lines = BufReader::new(read).lines();
+    for method in ["BindProxySession", "ResumeProxySession", "EndSession"] {
+        send_json(
+            &mut write,
+            json!({"id":1,"method":method,"params":{"connection_id":"b".repeat(64)}}),
+        )
+        .await;
+        assert_eq!(read_json(&mut lines).await["error"]["code"], 16);
+    }
+    task.abort();
+}
