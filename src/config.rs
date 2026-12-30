@@ -1,6 +1,6 @@
 use config::{Config, ConfigError, File};
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const DEFAULT_CONFIG: &str = include_str!("../xauthd.example.toml");
 
@@ -137,17 +137,85 @@ pub struct Settings {
 
 impl Settings {
     pub fn new() -> Result<Self, ConfigError> {
-        if !Path::new("xauthd.toml").exists() {
+        let config_path = find_config_path();
+        if !config_path.is_file() {
             tracing::info!("xauthd.toml not found, generating default configuration...");
-            if let Err(e) = std::fs::write("xauthd.toml", DEFAULT_CONFIG) {
+            if let Err(e) = std::fs::write(&config_path, DEFAULT_CONFIG) {
                 tracing::warn!("Failed to create default xauthd.toml: {}", e);
             }
         }
 
         let s = Config::builder()
-            .add_source(File::with_name("xauthd").required(true))
+            .add_source(File::from(config_path.clone()).required(true))
             .build()?;
 
-        s.try_deserialize()
+        let mut settings: Self = s.try_deserialize()?;
+        let config_dir = config_path.parent().unwrap_or_else(|| Path::new("."));
+        settings.database.url = resolve_sqlite_url(config_dir, &settings.database.url);
+        settings.jwt.rsa_private_key_path =
+            resolve_file_path(config_dir, &settings.jwt.rsa_private_key_path);
+        settings.web.templates_dir = resolve_file_path(config_dir, &settings.web.templates_dir);
+        if let Some(public_dir) = &mut settings.web.public_dir {
+            if !public_dir.is_empty() {
+                *public_dir = resolve_file_path(config_dir, public_dir);
+            }
+        }
+
+        Ok(settings)
+    }
+}
+
+fn find_config_path() -> PathBuf {
+    let working_directory_config = std::env::current_dir()
+        .ok()
+        .map(|directory| directory.join("xauthd.toml"));
+    if let Some(path) = working_directory_config
+        .as_ref()
+        .filter(|path| path.is_file())
+    {
+        return path.clone();
+    }
+
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(executable_dir) = executable.parent() {
+            for directory in executable_dir.ancestors() {
+                let path = directory.join("xauthd.toml");
+                if path.is_file() {
+                    return path;
+                }
+            }
+        }
+    }
+
+    working_directory_config.unwrap_or_else(|| PathBuf::from("xauthd.toml"))
+}
+
+fn resolve_file_path(config_dir: &Path, value: &str) -> String {
+    let path = Path::new(value);
+    if path.is_absolute() || value.is_empty() {
+        return value.to_owned();
+    }
+
+    config_dir.join(path).to_string_lossy().into_owned()
+}
+
+fn resolve_sqlite_url(config_dir: &Path, url: &str) -> String {
+    let Some(database_and_query) = url.strip_prefix("sqlite://") else {
+        return url.to_owned();
+    };
+    let (database_path, query) = database_and_query
+        .split_once('?')
+        .map_or((database_and_query, None), |(path, query)| {
+            (path, Some(query))
+        });
+    let path = Path::new(database_path);
+    if path.is_absolute() || database_path.is_empty() || database_path == ":memory:" {
+        return url.to_owned();
+    }
+
+    let absolute_path = config_dir.join(path);
+    match query {
+        Some(query) => format!("sqlite://{}?{}", absolute_path.display(), query),
+        None => format!("sqlite://{}", absolute_path.display()),
     }
 }
