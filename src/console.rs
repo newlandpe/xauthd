@@ -1,3 +1,5 @@
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine as _;
 use crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
     MouseButton, MouseEventKind,
@@ -8,7 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph, Wrap};
 use ratatui::Frame;
 use std::collections::{BTreeSet, VecDeque};
-use std::io;
+use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -175,12 +177,18 @@ pub fn run(dashboard: Dashboard, stop: Arc<AtomicBool>) -> io::Result<()> {
             if event::poll(Duration::from_millis(100))? {
                 match event::read()? {
                     Event::Key(key) if key.kind == KeyEventKind::Press => {
-                        let quit = key.code == KeyCode::Esc
-                            || key.code == KeyCode::Char('q')
-                            || (key.code == KeyCode::Char('c')
-                                && key.modifiers.contains(KeyModifiers::CONTROL));
-                        if quit {
+                        if key.code == KeyCode::Esc || key.code == KeyCode::Char('q') {
                             return Ok(());
+                        }
+                        if key.code == KeyCode::Char('c')
+                            && key.modifiers.contains(KeyModifiers::CONTROL)
+                        {
+                            if let Some(line) = selected_line(&snapshot, &selection) {
+                                copy_line_to_clipboard(&line)?;
+                                selection.copied = true;
+                            } else {
+                                selection.copied = false;
+                            }
                         }
                     }
                     Event::Mouse(mouse)
@@ -237,6 +245,7 @@ struct Selection {
     filter: ActivityFilter,
     activity_row: Option<usize>,
     server_row: Option<usize>,
+    copied: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -291,6 +300,7 @@ fn handle_click(
 ) {
     selection.activity_row = None;
     selection.server_row = None;
+    selection.copied = false;
 
     if contains(areas.services, x, y) {
         selection.filter = ActivityFilter::All;
@@ -319,6 +329,37 @@ fn handle_click(
             selection.server_row = Some(row);
         }
     }
+}
+
+fn selected_line(snapshot: &Snapshot, selection: &Selection) -> Option<String> {
+    if let Some(index) = selection.activity_row {
+        return snapshot
+            .events
+            .iter()
+            .filter(|event| selection.filter.includes(event))
+            .rev()
+            .nth(index)
+            .map(|event| {
+                format!(
+                    "+{:>5.1}s {:<6} {}",
+                    event.elapsed.as_secs_f64(),
+                    event.source,
+                    event.message
+                )
+            });
+    }
+
+    selection
+        .server_row
+        .and_then(|index| snapshot.connected_servers.get(index))
+        .map(|server| format!("● {server}"))
+}
+
+fn copy_line_to_clipboard(line: &str) -> io::Result<()> {
+    let encoded = BASE64_STANDARD.encode(line.as_bytes());
+    let mut stdout = io::stdout().lock();
+    write!(stdout, "\x1b]52;c;{encoded}\x07")?;
+    stdout.flush()
 }
 
 fn contains(area: Rect, x: u16, y: u16) -> bool {
@@ -477,9 +518,16 @@ fn render(frame: &mut Frame<'_>, snapshot: &Snapshot, selection: &Selection) {
     };
     frame.render_widget(
         Paragraph::new(format!(
-            " {}{} · q / Esc / Ctrl-C: quit ",
+            " {}{}{} · Ctrl+C: copy row · q / Esc: quit ",
             selection.filter.label(),
-            selected_text
+            selected_text,
+            if selection.copied {
+                " · copied"
+            } else if selection.activity_row.is_some() || selection.server_row.is_some() {
+                " · selected"
+            } else {
+                ""
+            }
         ))
         .style(Style::default().fg(Color::DarkGray)),
         areas.footer,
