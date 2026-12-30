@@ -2,6 +2,7 @@ pub mod service;
 
 pub use service::XAuthCoreService;
 
+use crate::console::Dashboard;
 use crate::protocol::{
     constant_time_eq, AuthStepRequest, BindProxySessionRequest, ClientEntry, CoreCommand,
     EndSessionRequest, EventType, ForcePasswordChangeRequest, OAuthRevokeRequest,
@@ -12,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
@@ -49,11 +51,20 @@ enum ServerMessage {
 }
 
 pub async fn serve(listener: TcpListener, core: XAuthCoreService) -> io::Result<()> {
+    serve_with_dashboard(listener, core, None).await
+}
+
+pub async fn serve_with_dashboard(
+    listener: TcpListener,
+    core: XAuthCoreService,
+    dashboard: Option<Dashboard>,
+) -> io::Result<()> {
     loop {
         let (stream, _) = listener.accept().await?;
         let core_clone = core.clone();
+        let dashboard = dashboard.clone();
         tokio::spawn(async move {
-            handle_connection(stream, core_clone).await;
+            handle_connection(stream, core_clone, dashboard).await;
         });
     }
 }
@@ -108,7 +119,11 @@ fn secret_matches(expected: &str, candidate: Option<&str>) -> bool {
     }
 }
 
-async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
+async fn handle_connection(
+    stream: TcpStream,
+    core: XAuthCoreService,
+    dashboard: Option<Dashboard>,
+) {
     let conn_id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
     let _ = stream.set_nodelay(true);
     let (read_half, mut write_half) = stream.into_split();
@@ -209,6 +224,9 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
                             .await
                             .insert(id.clone(), ClientEntry { conn_id, sender });
                         registered_server_id = Some(id.clone());
+                        if let Some(dashboard) = &dashboard {
+                            dashboard.server_connected(&id);
+                        }
                         info!(
                             "Registered NDJSON-RPC streaming channel for server: {} (conn {})",
                             id, conn_id
@@ -225,6 +243,9 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
                         clients.remove(&event.server_id);
                     }
                     registered_server_id = None;
+                    if let Some(dashboard) = &dashboard {
+                        dashboard.server_disconnected(&event.server_id);
+                    }
                     info!(
                         "Server stopped, unregistered NDJSON-RPC channel: {} (conn {})",
                         event.server_id, conn_id
@@ -288,6 +309,7 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
             }
             ClientMessage::Request { id, method, params } => {
                 if method == "Authenticate" {
+                    let started = Instant::now();
                     let response = match required_secret.as_deref() {
                         None => {
                             authenticated = true;
@@ -318,6 +340,13 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
                     if let Ok(encoded) = serde_json::to_string(&response) {
                         let _ = out_tx.send(encoded).await;
                     }
+                    if let Some(dashboard) = &dashboard {
+                        dashboard.record_rpc(
+                            &method,
+                            matches!(response, ServerMessage::Result { .. }),
+                            started.elapsed(),
+                        );
+                    }
                     continue;
                 }
 
@@ -337,13 +366,26 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
                     if let Ok(encoded) = serde_json::to_string(&response) {
                         let _ = out_tx.send(encoded).await;
                     }
+                    if let Some(dashboard) = &dashboard {
+                        dashboard.record_rpc(&method, false, std::time::Duration::ZERO);
+                    }
                     continue;
                 }
 
                 let core_clone = core.clone();
                 let resp_tx = out_tx.clone();
+                let dashboard = dashboard.clone();
+                let method_for_dashboard = method.clone();
                 tokio::spawn(async move {
+                    let started = Instant::now();
                     let response = dispatch_request(&core_clone, id, &method, params).await;
+                    if let Some(dashboard) = dashboard {
+                        dashboard.record_rpc(
+                            &method_for_dashboard,
+                            matches!(response, ServerMessage::Result { .. }),
+                            started.elapsed(),
+                        );
+                    }
                     if let Ok(encoded) = serde_json::to_string(&response) {
                         let _ = resp_tx.send(encoded).await;
                     }
@@ -359,6 +401,9 @@ async fn handle_connection(stream: TcpStream, core: XAuthCoreService) {
             .is_some_and(|entry| entry.conn_id == conn_id)
         {
             clients.remove(&id);
+            if let Some(dashboard) = &dashboard {
+                dashboard.server_disconnected(&id);
+            }
             info!(
                 "Unregistered NDJSON-RPC streaming channel for server: {} (conn {})",
                 id, conn_id

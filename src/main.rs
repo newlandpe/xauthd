@@ -1,7 +1,9 @@
 use clap::Parser;
 use sea_orm::Database;
 use sea_orm_migration::MigratorTrait;
+use std::io::IsTerminal;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tracing::info;
 use xauth_core::cli::{Cli, Commands};
@@ -11,7 +13,7 @@ use xauth_core::transport::rpc::XAuthCoreService;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
-    if let Commands::Start { daemon } = &cli.command {
+    if let Commands::Start { daemon, .. } = &cli.command {
         if *daemon {
             let stdout = std::fs::File::create("xauthd.out")?;
             let stderr = std::fs::File::create("xauthd.err")?;
@@ -31,13 +33,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    tracing_subscriber::fmt::init();
+    let interactive = matches!(
+        &cli.command,
+        Commands::Start {
+            daemon: false,
+            no_tui: false
+        }
+    ) && std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal();
+
+    if interactive {
+        tracing_subscriber::fmt().with_writer(std::io::sink).init();
+    } else {
+        tracing_subscriber::fmt::init();
+    }
 
     let rt = tokio::runtime::Runtime::new()?;
-    rt.block_on(async_main(cli))
+    rt.block_on(async_main(cli, interactive))
 }
 
-async fn async_main(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+async fn async_main(cli: Cli, interactive: bool) -> Result<(), Box<dyn std::error::Error>> {
     match &cli.command {
         Commands::Start { .. } => {
             info!("Starting XAuth Core Daemon...");
@@ -62,6 +77,10 @@ async fn async_main(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             ));
             let core_service =
                 XAuthCoreService::new(db.clone(), settings_arc.clone(), rsa_key).await;
+            let dashboard = xauth_core::console::Dashboard::new(
+                settings.network.web_address.clone(),
+                settings.network.rpc_address.clone(),
+            );
 
             let rpc_clients = core_service.clients.clone();
             let pending_scopes = core_service.pending_scope_requests.clone();
@@ -81,13 +100,18 @@ async fn async_main(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 "XAuth Core NDJSON-RPC listening on {}",
                 settings.network.rpc_address
             );
-            let rpc_server = xauth_core::transport::rpc::serve(rpc_listener, core_service);
+            let rpc_server = xauth_core::transport::rpc::serve_with_dashboard(
+                rpc_listener,
+                core_service,
+                Some(dashboard.clone()),
+            );
 
-            let web_app = xauth_core::transport::web::router(
+            let web_app = xauth_core::transport::web::router_with_dashboard(
                 db.clone(),
                 settings_arc,
                 rpc_clients,
                 pending_scopes,
+                dashboard.clone(),
             );
 
             let web_listener = tokio::net::TcpListener::bind(&settings.network.web_address).await?;
@@ -96,14 +120,44 @@ async fn async_main(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 settings.network.web_address
             );
 
-            let web_server = axum::serve(
-                web_listener,
-                web_app.into_make_service_with_connect_info::<SocketAddr>(),
-            );
+            let web_server = async {
+                axum::serve(
+                    web_listener,
+                    web_app.into_make_service_with_connect_info::<SocketAddr>(),
+                )
+                .await
+            };
 
-            let (rpc_res, web_res) = tokio::join!(rpc_server, web_server);
-            rpc_res.map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
-            web_res.map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
+            if interactive {
+                let stop_ui = Arc::new(AtomicBool::new(false));
+                let stop_ui_for_thread = stop_ui.clone();
+                let dashboard_for_thread = dashboard.clone();
+                let mut ui_task = tokio::task::spawn_blocking(move || {
+                    xauth_core::console::run(dashboard_for_thread, stop_ui_for_thread)
+                });
+                let mut rpc_server = Box::pin(rpc_server);
+                let mut web_server = Box::pin(web_server);
+
+                tokio::select! {
+                    ui_result = &mut ui_task => {
+                        ui_result??;
+                    }
+                    rpc_result = &mut rpc_server => {
+                        stop_ui.store(true, Ordering::Relaxed);
+                        let _ = (&mut ui_task).await;
+                        rpc_result?;
+                    }
+                    web_result = &mut web_server => {
+                        stop_ui.store(true, Ordering::Relaxed);
+                        let _ = (&mut ui_task).await;
+                        web_result?;
+                    }
+                }
+            } else {
+                let (rpc_res, web_res) = tokio::join!(rpc_server, web_server);
+                rpc_res.map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
+                web_res.map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
+            }
         }
         Commands::Migrate => {
             let settings = xauth_core::config::Settings::new()?;

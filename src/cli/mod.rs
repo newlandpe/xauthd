@@ -16,6 +16,9 @@ pub enum Commands {
     Start {
         #[arg(short, long)]
         daemon: bool,
+        /// Run without the interactive terminal dashboard
+        #[arg(long)]
+        no_tui: bool,
     },
     /// Manually applies database migrations
     Migrate,

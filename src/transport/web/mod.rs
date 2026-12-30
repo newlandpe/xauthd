@@ -3,13 +3,18 @@ pub mod handlers;
 pub mod state;
 pub mod templates;
 
+use crate::console::Dashboard;
 use crate::protocol::{ClientMap, PendingScopeMap};
 use axum::{
+    extract::{Request, State},
+    middleware::{self, Next},
+    response::Response,
     routing::{get, post},
     Router,
 };
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
+use std::time::Instant;
 
 use handlers::{
     authorize::authorize_get,
@@ -28,6 +33,32 @@ pub fn router(
     settings: Arc<crate::config::Settings>,
     rpc_clients: ClientMap,
     pending_scope_requests: PendingScopeMap,
+) -> Router {
+    build_router(db, settings, rpc_clients, pending_scope_requests, None)
+}
+
+pub fn router_with_dashboard(
+    db: DatabaseConnection,
+    settings: Arc<crate::config::Settings>,
+    rpc_clients: ClientMap,
+    pending_scope_requests: PendingScopeMap,
+    dashboard: Dashboard,
+) -> Router {
+    build_router(
+        db,
+        settings,
+        rpc_clients,
+        pending_scope_requests,
+        Some(dashboard),
+    )
+}
+
+fn build_router(
+    db: DatabaseConnection,
+    settings: Arc<crate::config::Settings>,
+    rpc_clients: ClientMap,
+    pending_scope_requests: PendingScopeMap,
+    dashboard: Option<Dashboard>,
 ) -> Router {
     let templates_dir = &settings.web.templates_dir;
     let templates_path = std::path::Path::new(templates_dir);
@@ -77,5 +108,31 @@ pub fn router(
         app
     };
 
-    app.with_state(state)
+    let app = app.with_state(state);
+    if let Some(dashboard) = dashboard {
+        app.layer(middleware::from_fn_with_state(
+            dashboard,
+            record_http_activity,
+        ))
+    } else {
+        app
+    }
+}
+
+async fn record_http_activity(
+    State(dashboard): State<Dashboard>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let method = request.method().to_string();
+    let path = request.uri().path().to_string();
+    let started = Instant::now();
+    let response = next.run(request).await;
+    dashboard.record_http(
+        &method,
+        &path,
+        response.status().as_u16(),
+        started.elapsed(),
+    );
+    response
 }
