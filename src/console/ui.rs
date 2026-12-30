@@ -260,7 +260,9 @@ fn render_activity(
     let visible = state.visible_events(snapshot);
     let total = snapshot.events.len();
     let shown = visible.len();
-    let title = if shown == total {
+    let title = if let Some(srv) = &state.server_filter {
+        format!(" Activity · {srv} ({shown}/{total}) ")
+    } else if shown == total {
         format!(" Activity ({shown}) ")
     } else {
         format!(" Activity ({shown}/{total}) ")
@@ -492,19 +494,67 @@ fn render_servers(
             let is_selected =
                 selected_range.is_some_and(|(start, end)| (start..=end).contains(&index));
             let cursor = if is_cursor { "▸" } else { " " };
+            let stats = snapshot
+                .server_stats
+                .get(server)
+                .copied()
+                .unwrap_or_default();
+            let is_filtered = state.server_filter.as_deref() == Some(server.as_str());
             if is_selected {
-                ListItem::new(Line::from(vec![
+                let mut suffix = String::new();
+                if stats.rpc_total > 0 {
+                    suffix.push_str(&format!(" {} rpc", stats.rpc_total));
+                    if stats.rpc_errors > 0 {
+                        suffix.push_str(&format!(" ({} err)", stats.rpc_errors));
+                    }
+                }
+                if is_filtered {
+                    suffix.push_str(" [filter]");
+                }
+                let mut spans = vec![
                     Span::styled(cursor, Style::default().add_modifier(Modifier::BOLD)),
                     Span::styled("● ", Style::default().add_modifier(Modifier::BOLD)),
                     Span::raw(server.clone()),
-                ]))
-                .style(Style::default().add_modifier(Modifier::REVERSED))
+                ];
+                if !suffix.is_empty() {
+                    spans.push(Span::raw(suffix));
+                }
+                ListItem::new(Line::from(spans))
+                    .style(Style::default().add_modifier(Modifier::REVERSED))
             } else {
-                ListItem::new(Line::from(vec![
+                let name_style = if is_filtered {
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(Color::Reset)
+                };
+                let mut spans = vec![
                     Span::styled(cursor, Style::default().fg(Color::Cyan)),
                     Span::styled("● ", Style::default().fg(Color::Green)),
-                    Span::styled(server.clone(), Style::default().fg(Color::Reset)),
-                ]))
+                    Span::styled(server.clone(), name_style),
+                ];
+                if stats.rpc_total > 0 {
+                    spans.push(Span::styled(
+                        format!(" {} rpc", stats.rpc_total),
+                        Style::default().fg(Color::DarkGray),
+                    ));
+                    if stats.rpc_errors > 0 {
+                        spans.push(Span::styled(
+                            format!(" ({} err)", stats.rpc_errors),
+                            Style::default().fg(Color::Red),
+                        ));
+                    }
+                }
+                if is_filtered {
+                    spans.push(Span::styled(
+                        " [filter]",
+                        Style::default()
+                            .fg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                }
+                ListItem::new(Line::from(spans))
             }
         })
         .collect();
@@ -612,7 +662,11 @@ fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &ConsoleState) {
         }
         InputMode::Search => " [Enter] Keep filter  [Backspace] Delete  [Esc] Clear ",
         InputMode::Normal if area.width >= 96 => {
-            " [↑↓] Nav  [Tab] Pane  [1-6] Filter  [/] Search  [:] Cmd  [Enter] Detail  [y] Copy  [Space] Pause  [m] Mouse  [?] Help  [q] Quit "
+            if state.pane == ActivePane::Servers {
+                " [↑↓] Nav  [Tab] Pane  [1-6] Filter  [/] Search  [:] Cmd  [Enter] Filter server  [y] Copy  [Space] Pause  [m] Mouse  [?] Help  [q] Quit "
+            } else {
+                " [↑↓] Nav  [Tab] Pane  [1-6] Filter  [/] Search  [:] Cmd  [Enter] Detail  [y] Copy  [Space] Pause  [m] Mouse  [?] Help  [q] Quit "
+            }
         }
         InputMode::Normal => {
             " [↑↓] Nav  [1-6] Filter  [/] Search  [:] Cmd  [Space] Pause  [?] Help  [q] Quit "
@@ -634,7 +688,8 @@ fn render_detail_overlay(
     let Some(event) = state.selected_activity_event(&visible) else {
         return;
     };
-    let popup = centered_rect(area, area.width.saturating_sub(8).min(78), 10);
+    let height = if event.server_id.is_some() { 11 } else { 10 };
+    let popup = centered_rect(area, area.width.saturating_sub(8).min(78), height);
     frame.render_widget(Clear, popup);
 
     let block = Block::default()
@@ -648,7 +703,7 @@ fn render_detail_overlay(
                 .add_modifier(Modifier::BOLD),
         ));
 
-    let lines = vec![
+    let mut lines = vec![
         Line::from(vec![
             Span::styled("Time:     ", Style::default().fg(Color::DarkGray)),
             Span::raw(format_duration(event.elapsed)),
@@ -661,9 +716,15 @@ fn render_detail_overlay(
             Span::styled("Severity: ", Style::default().fg(Color::DarkGray)),
             Span::raw(format!("{:?}", event.severity)),
         ]),
-        Line::from(""),
-        Line::from(event.message.clone()),
     ];
+    if let Some(srv) = &event.server_id {
+        lines.push(Line::from(vec![
+            Span::styled("Server:   ", Style::default().fg(Color::DarkGray)),
+            Span::raw(srv.clone()),
+        ]));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(event.message.clone()));
     let paragraph = Paragraph::new(lines)
         .block(block)
         .wrap(Wrap { trim: false });
@@ -697,12 +758,12 @@ fn render_help_overlay(frame: &mut Frame<'_>, area: Rect) {
         Line::from("  Tab, ←/→, h/l              Switch Activity / Servers pane"),
         Line::from("  1-6, f                     Filter (All/HTTP/RPC/Server/Log/Err)"),
         Line::from("  /                          Live text search"),
-        Line::from("  Enter                      Open full event detail"),
+        Line::from("  Enter                      Event detail / filter by server"),
         Line::from("  y / Ctrl+C                 Copy selected row(s) (Ctrl+C quits if none)"),
         Line::from("  Space / p                  Pause or resume live stream"),
         Line::from("  c                          Clear activity buffer"),
         Line::from("  m                          Toggle TUI mouse capture (off by default)"),
-        Line::from("  Esc                        Unwind selection -> search -> filter"),
+        Line::from("  Esc                        Unwind selection -> search -> server -> filter"),
         Line::from(""),
         Line::from(Span::styled(
             "Commands (press :)",

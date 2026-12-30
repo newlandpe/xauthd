@@ -341,7 +341,8 @@ async fn handle_connection(
                         let _ = out_tx.send(encoded).await;
                     }
                     if let Some(dashboard) = &dashboard {
-                        dashboard.record_rpc(
+                        dashboard.record_rpc_from(
+                            registered_server_id.as_deref(),
                             &method,
                             matches!(response, ServerMessage::Result { .. }),
                             started.elapsed(),
@@ -367,7 +368,12 @@ async fn handle_connection(
                         let _ = out_tx.send(encoded).await;
                     }
                     if let Some(dashboard) = &dashboard {
-                        dashboard.record_rpc(&method, false, std::time::Duration::ZERO);
+                        dashboard.record_rpc_from(
+                            registered_server_id.as_deref(),
+                            &method,
+                            false,
+                            std::time::Duration::ZERO,
+                        );
                     }
                     continue;
                 }
@@ -376,11 +382,13 @@ async fn handle_connection(
                 let resp_tx = out_tx.clone();
                 let dashboard = dashboard.clone();
                 let method_for_dashboard = method.clone();
+                let server_id_for_dashboard = registered_server_id.clone();
                 tokio::spawn(async move {
                     let started = Instant::now();
                     let response = dispatch_request(&core_clone, id, &method, params).await;
                     if let Some(dashboard) = dashboard {
-                        dashboard.record_rpc(
+                        dashboard.record_rpc_from(
+                            server_id_for_dashboard.as_deref(),
                             &method_for_dashboard,
                             matches!(response, ServerMessage::Result { .. }),
                             started.elapsed(),

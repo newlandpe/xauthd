@@ -2,6 +2,7 @@ use crate::console::commands;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use ratatui::widgets::ListState;
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 pub const MAX_EVENTS: usize = 500;
@@ -38,12 +39,19 @@ pub enum ActivitySeverity {
     Error,
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct ServerStats {
+    pub rpc_total: u64,
+    pub rpc_errors: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct Activity {
     pub id: u64,
     pub elapsed: Duration,
     pub source: ActivitySource,
     pub severity: ActivitySeverity,
+    pub server_id: Option<String>,
     pub message: String,
 }
 
@@ -58,6 +66,7 @@ pub struct Snapshot {
     pub rpc_total: u64,
     pub rpc_errors: u64,
     pub connected_servers: Vec<String>,
+    pub server_stats: BTreeMap<String, ServerStats>,
     pub events: Vec<Activity>,
     pub total_events_seen: u64,
 }
@@ -186,6 +195,7 @@ pub struct ConsoleState {
     pub paused_snapshot: Option<Snapshot>,
     pub mouse_capture: bool,
     pub search_query: String,
+    pub server_filter: Option<String>,
     pub command_input: String,
     pub command_cursor: usize,
     pub command_history: Vec<String>,
@@ -212,6 +222,7 @@ impl Default for ConsoleState {
             paused_snapshot: None,
             mouse_capture: false,
             search_query: String::new(),
+            server_filter: None,
             command_input: String::new(),
             command_cursor: 0,
             command_history: Vec::new(),
@@ -254,17 +265,42 @@ impl ConsoleState {
 
     pub fn visible_events<'a>(&self, snapshot: &'a Snapshot) -> Vec<&'a Activity> {
         let query = self.search_query.trim().to_ascii_lowercase();
+        let server_filter_lower = self.server_filter.as_deref().map(str::to_ascii_lowercase);
         snapshot
             .events
             .iter()
             .rev()
             .filter(|event| self.filter.includes(event))
             .filter(|event| {
+                let Some(srv) = self.server_filter.as_deref() else {
+                    return true;
+                };
+                event
+                    .server_id
+                    .as_deref()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(srv))
+                    || server_filter_lower
+                        .as_deref()
+                        .is_some_and(|needle| event.message.to_ascii_lowercase().contains(needle))
+            })
+            .filter(|event| {
                 query.is_empty()
                     || event.message.to_ascii_lowercase().contains(&query)
                     || event.source.badge().to_ascii_lowercase().contains(&query)
             })
             .collect()
+    }
+
+    fn toggle_server_filter(&mut self, server: String) {
+        if self.server_filter.as_deref() == Some(server.as_str()) {
+            self.server_filter = None;
+            self.set_toast("Cleared server filter".to_owned(), false);
+        } else {
+            self.server_filter = Some(server.clone());
+            self.clear_selection();
+            self.pane = ActivePane::Activity;
+            self.set_toast(format!("Filtered activity by {server}"), false);
+        }
     }
 
     pub fn count_for_filter(&self, snapshot: &Snapshot, filter: ActivityFilter) -> usize {
@@ -625,10 +661,17 @@ impl ConsoleState {
                 Action::None
             }
             KeyCode::Enter => {
-                if self.pane == ActivePane::Activity {
-                    let visible = self.visible_events(snapshot);
-                    if self.selected_activity_event(&visible).is_some() {
-                        self.overlay = Overlay::Detail;
+                match self.pane {
+                    ActivePane::Activity => {
+                        let visible = self.visible_events(snapshot);
+                        if self.selected_activity_event(&visible).is_some() {
+                            self.overlay = Overlay::Detail;
+                        }
+                    }
+                    ActivePane::Servers => {
+                        if let Some(srv) = self.server_cursor.clone() {
+                            self.toggle_server_filter(srv);
+                        }
                     }
                 }
                 Action::None
@@ -666,6 +709,8 @@ impl ConsoleState {
                     self.clear_selection();
                 } else if !self.search_query.is_empty() {
                     self.search_query.clear();
+                } else if self.server_filter.is_some() {
+                    self.server_filter = None;
                 } else if self.filter != ActivityFilter::All {
                     self.filter = ActivityFilter::All;
                 }
@@ -739,6 +784,11 @@ impl ConsoleState {
                         let row =
                             (y - areas.servers.y - 1) as usize + self.server_list_state.offset();
                         if let Some(server) = snapshot.connected_servers.get(row) {
+                            let is_double = self.last_click.is_some_and(|(at, lx, ly)| {
+                                at.elapsed() <= DOUBLE_CLICK_WINDOW && lx == x && ly == y
+                            });
+                            self.last_click = Some((Instant::now(), x, y));
+
                             let extend = mouse.modifiers.contains(KeyModifiers::SHIFT);
                             if !extend || self.server_anchor.is_none() {
                                 self.server_anchor = Some(server.clone());
@@ -746,6 +796,10 @@ impl ConsoleState {
                             self.server_cursor = Some(server.clone());
                             self.server_list_state.select(Some(row));
                             self.dragging = true;
+                            if is_double {
+                                self.toggle_server_filter(server.clone());
+                                self.dragging = false;
+                            }
                         }
                     }
                     return Action::None;

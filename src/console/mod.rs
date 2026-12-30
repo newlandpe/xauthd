@@ -9,7 +9,7 @@ pub use state::{ActivitySeverity, ActivitySource};
 use commands::CommandOutcome;
 use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
 use state::{Action, ConsoleState, Snapshot, MAX_EVENTS};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -49,7 +49,7 @@ struct DashboardData {
     http_errors: u64,
     rpc_total: u64,
     rpc_errors: u64,
-    connected_servers: BTreeSet<String>,
+    connected_servers: BTreeMap<String, state::ServerStats>,
     events: VecDeque<state::Activity>,
     next_event_id: u64,
 }
@@ -66,7 +66,7 @@ impl Dashboard {
                 http_errors: 0,
                 rpc_total: 0,
                 rpc_errors: 0,
-                connected_servers: BTreeSet::new(),
+                connected_servers: BTreeMap::new(),
                 events: VecDeque::new(),
                 next_event_id: 1,
             })),
@@ -102,17 +102,41 @@ impl Dashboard {
                 } else {
                     ActivitySeverity::Ok
                 },
+                None,
                 format!("{method} {path} → {status} ({} ms)", elapsed.as_millis()),
             );
         });
     }
 
     pub fn record_rpc(&self, method: &str, succeeded: bool, elapsed: Duration) {
+        self.record_rpc_from(None, method, succeeded, elapsed);
+    }
+
+    pub fn record_rpc_from(
+        &self,
+        server_id: Option<&str>,
+        method: &str,
+        succeeded: bool,
+        elapsed: Duration,
+    ) {
         self.with_data(|data| {
             data.rpc_total += 1;
             if !succeeded {
                 data.rpc_errors += 1;
             }
+            if let Some(srv) = server_id {
+                if let Some(stats) = data.connected_servers.get_mut(srv) {
+                    stats.rpc_total += 1;
+                    if !succeeded {
+                        stats.rpc_errors += 1;
+                    }
+                }
+            }
+            let status = if succeeded { "OK" } else { "ERR" };
+            let message = match server_id {
+                Some(srv) => format!("[{srv}] {method} {status} ({} ms)", elapsed.as_millis()),
+                None => format!("{method} {status} ({} ms)", elapsed.as_millis()),
+            };
             push_event(
                 data,
                 ActivitySource::Rpc,
@@ -121,22 +145,21 @@ impl Dashboard {
                 } else {
                     ActivitySeverity::Error
                 },
-                format!(
-                    "{method} {} ({} ms)",
-                    if succeeded { "OK" } else { "ERR" },
-                    elapsed.as_millis()
-                ),
+                server_id.map(str::to_owned),
+                message,
             );
         });
     }
 
     pub fn server_connected(&self, server_id: &str) {
         self.with_data(|data| {
-            data.connected_servers.insert(server_id.to_owned());
+            data.connected_servers
+                .insert(server_id.to_owned(), state::ServerStats::default());
             push_event(
                 data,
                 ActivitySource::Server,
                 ActivitySeverity::Ok,
+                Some(server_id.to_owned()),
                 format!("{server_id} connected"),
             );
         });
@@ -149,6 +172,7 @@ impl Dashboard {
                 data,
                 ActivitySource::Server,
                 ActivitySeverity::Warn,
+                Some(server_id.to_owned()),
                 format!("{server_id} disconnected"),
             );
         });
@@ -159,13 +183,13 @@ impl Dashboard {
             return;
         }
         self.with_data(|data| {
-            push_event(data, ActivitySource::Log, level.severity(), message);
+            push_event(data, ActivitySource::Log, level.severity(), None, message);
         });
     }
 
     pub fn record_command(&self, message: String, severity: ActivitySeverity) {
         self.with_data(|data| {
-            push_event(data, ActivitySource::Cmd, severity, message);
+            push_event(data, ActivitySource::Cmd, severity, None, message);
         });
     }
 
@@ -196,7 +220,8 @@ impl Dashboard {
             http_errors: data.http_errors,
             rpc_total: data.rpc_total,
             rpc_errors: data.rpc_errors,
-            connected_servers: data.connected_servers.iter().cloned().collect(),
+            connected_servers: data.connected_servers.keys().cloned().collect(),
+            server_stats: data.connected_servers.clone(),
             events: data.events.iter().cloned().collect(),
             total_events_seen: data.next_event_id.saturating_sub(1),
         }
@@ -215,6 +240,7 @@ fn push_event(
     data: &mut DashboardData,
     source: ActivitySource,
     severity: ActivitySeverity,
+    server_id: Option<String>,
     message: String,
 ) {
     if data.events.len() == MAX_EVENTS {
@@ -227,6 +253,7 @@ fn push_event(
         elapsed: data.started_at.elapsed(),
         source,
         severity,
+        server_id,
         message,
     });
 }
@@ -651,5 +678,45 @@ mod tests {
             assert_ne!(cell.fg, Color::Gray);
             assert_ne!(cell.fg, Color::White);
         }
+    }
+
+    #[test]
+    fn enter_on_server_filters_activity_and_esc_clears_it() {
+        let dash = Dashboard::new("0.0.0.0:8080".into(), "127.0.0.1:50051".into());
+        dash.server_connected("lobby-1");
+        dash.server_connected("survival-1");
+        dash.record_rpc_from(Some("lobby-1"), "Login", true, Duration::from_millis(5));
+        dash.record_rpc_from(Some("lobby-1"), "Login", false, Duration::from_millis(8));
+        dash.record_rpc_from(
+            Some("survival-1"),
+            "Session",
+            true,
+            Duration::from_millis(3),
+        );
+        let snap = dash.snapshot();
+
+        let lobby_stats = snap.server_stats.get("lobby-1").copied().unwrap();
+        assert_eq!(lobby_stats.rpc_total, 2);
+        assert_eq!(lobby_stats.rpc_errors, 1);
+        let survival_stats = snap.server_stats.get("survival-1").copied().unwrap();
+        assert_eq!(survival_stats.rpc_total, 1);
+        assert_eq!(survival_stats.rpc_errors, 0);
+
+        let mut state = ConsoleState::default();
+        state.handle_key(key(KeyCode::Tab), &snap);
+        state.handle_key(key(KeyCode::Down), &snap);
+        state.handle_key(key(KeyCode::Enter), &snap);
+
+        assert_eq!(state.server_filter.as_deref(), Some("lobby-1"));
+        assert_eq!(state.pane, state::ActivePane::Activity);
+
+        let visible = state.visible_events(&snap);
+        assert_eq!(visible.len(), 3);
+        assert!(visible
+            .iter()
+            .all(|e| e.server_id.as_deref() == Some("lobby-1")));
+
+        state.handle_key(key(KeyCode::Esc), &snap);
+        assert!(state.server_filter.is_none());
     }
 }
