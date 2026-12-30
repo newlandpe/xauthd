@@ -20,10 +20,13 @@ A centralized authentication microservice for Minecraft servers, written in Rust
 
 ### 1. Configuration
 
-Create a configuration file from the template:
+Create the XDG configuration directory and copy the template there:
 ```bash
-cp xauthd.example.toml xauthd.toml
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/xauthd"
+cp xauthd.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/xauthd/xauthd.toml"
 ```
+
+`xauthd` loads its configuration from `$XDG_CONFIG_HOME/xauthd/xauthd.toml`. If `XDG_CONFIG_HOME` is not set, it uses `$HOME/.config/xauthd/xauthd.toml`. Relative paths in the configuration are resolved from the configuration file's directory.
 
 Configure your database connection, password hashing algorithm, and `[auth_flow]` chains.
 
