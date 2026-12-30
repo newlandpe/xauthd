@@ -20,10 +20,14 @@ A centralized authentication microservice for Minecraft servers, written in Rust
 
 ### 1. Configuration
 
-Create a configuration file from the template:
+`xauthd` stores its configuration at `$XDG_CONFIG_HOME/xauthd/xauthd.toml`. If `XDG_CONFIG_HOME` is not set, it uses `$HOME/.config/xauthd/xauthd.toml`. Copy the template there:
 ```bash
-cp xauthd.example.toml xauthd.toml
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/xauthd"
+mkdir -p "$config_dir"
+cp xauthd.example.toml "$config_dir/xauthd.toml"
 ```
+
+If the XDG configuration file is missing at startup, `xauthd` migrates an existing `xauthd.toml` found beside the executable or in one of its parent directories. If no legacy file exists, it creates the default configuration in the XDG directory.
 
 Configure your database connection, password hashing algorithm, and `[auth_flow]` chains.
 
@@ -178,7 +182,7 @@ issuer_url = "http://localhost:8080"
 | `public_dir` | Path to the directory for static assets (CSS, JS, images). Files are served under the `/static/` URL prefix. Leave empty to disable. |
 | `issuer_url` | Public base URL advertised by `/.well-known/openid-configuration` (default: `http://localhost:8080`). |
 
-`xauthd.toml` is loaded from the current directory when present. Otherwise, xauthd searches the executable's directory and its parent directories. Relative paths for the SQLite database, RSA key, templates, and public assets are resolved from the directory containing `xauthd.toml`.
+Relative database, key, template, and public asset paths are resolved from the XDG configuration directory. If the referenced path does not exist there, `xauthd` checks the executable's directory and its parent directories before creating or using a path in the XDG configuration directory.
 
 The daemon will **panic on startup** if `templates_dir` does not exist. Create it before running:
 ```bash
