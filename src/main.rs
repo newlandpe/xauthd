@@ -42,17 +42,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ) && std::io::stdin().is_terminal()
         && std::io::stdout().is_terminal();
 
-    if interactive {
-        tracing_subscriber::fmt().with_writer(std::io::sink).init();
+    let interactive_dashboard = if interactive {
+        let dashboard =
+            xauth_core::console::Dashboard::new("starting...".to_owned(), "starting...".to_owned());
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .without_time()
+            .with_writer(dashboard.log_writer())
+            .init();
+        Some(dashboard)
     } else {
         tracing_subscriber::fmt::init();
-    }
+        None
+    };
 
     let rt = tokio::runtime::Runtime::new()?;
-    rt.block_on(async_main(cli, interactive))
+    rt.block_on(async_main(cli, interactive_dashboard))
 }
 
-async fn async_main(cli: Cli, interactive: bool) -> Result<(), Box<dyn std::error::Error>> {
+async fn async_main(
+    cli: Cli,
+    interactive_dashboard: Option<xauth_core::console::Dashboard>,
+) -> Result<(), Box<dyn std::error::Error>> {
     match &cli.command {
         Commands::Start { .. } => {
             info!("Starting XAuth Core Daemon...");
@@ -65,11 +76,25 @@ async fn async_main(cli: Cli, interactive: bool) -> Result<(), Box<dyn std::erro
                 std::process::exit(1);
             });
 
+            let dashboard = if let Some(ref d) = interactive_dashboard {
+                d.set_addresses(
+                    settings.network.web_address.clone(),
+                    settings.network.rpc_address.clone(),
+                );
+                d.clone()
+            } else {
+                xauth_core::console::Dashboard::new(
+                    settings.network.web_address.clone(),
+                    settings.network.rpc_address.clone(),
+                )
+            };
+
             let db = Database::connect(&settings.database.url).await?;
 
             info!("Applying database migrations...");
             Migrator::up(&db, None).await?;
             info!("Migrations applied successfully.");
+            dashboard.set_db_connected(true);
 
             let settings_arc = Arc::new(settings.clone());
             let rsa_key = Arc::new(xauth_core::services::jwt::get_or_create_rsa_key(
@@ -77,10 +102,6 @@ async fn async_main(cli: Cli, interactive: bool) -> Result<(), Box<dyn std::erro
             ));
             let core_service =
                 XAuthCoreService::new(db.clone(), settings_arc.clone(), rsa_key).await;
-            let dashboard = xauth_core::console::Dashboard::new(
-                settings.network.web_address.clone(),
-                settings.network.rpc_address.clone(),
-            );
 
             let rpc_clients = core_service.clients.clone();
             let pending_scopes = core_service.pending_scope_requests.clone();
@@ -108,7 +129,7 @@ async fn async_main(cli: Cli, interactive: bool) -> Result<(), Box<dyn std::erro
 
             let web_app = xauth_core::transport::web::router_with_dashboard(
                 db.clone(),
-                settings_arc,
+                settings_arc.clone(),
                 rpc_clients,
                 pending_scopes,
                 dashboard.clone(),
@@ -128,12 +149,21 @@ async fn async_main(cli: Cli, interactive: bool) -> Result<(), Box<dyn std::erro
                 .await
             };
 
-            if interactive {
+            if interactive_dashboard.is_some() {
                 let stop_ui = Arc::new(AtomicBool::new(false));
                 let stop_ui_for_thread = stop_ui.clone();
                 let dashboard_for_thread = dashboard.clone();
+                let cmd_ctx = xauth_core::console::CommandContext {
+                    db: db.clone(),
+                    settings: settings_arc,
+                    runtime: tokio::runtime::Handle::current(),
+                };
                 let mut ui_task = tokio::task::spawn_blocking(move || {
-                    xauth_core::console::run(dashboard_for_thread, stop_ui_for_thread)
+                    xauth_core::console::run(
+                        dashboard_for_thread,
+                        stop_ui_for_thread,
+                        Some(cmd_ctx),
+                    )
                 });
                 let mut rpc_server = Box::pin(rpc_server);
                 let mut web_server = Box::pin(web_server);
