@@ -7,6 +7,8 @@
 
 A centralized authentication microservice for Minecraft servers, written in Rust. `xauthd` uses a lightweight NDJSON-RPC TCP/TLS protocol for fast and secure communication with game servers, and JWT for stateless auth flow tracking.
 
+![xauthd terminal dashboard](.github/screenshot.png)
+
 ## Features
 
 - **Centralized Security:** Passwords and hashes (Argon2id/Bcrypt) are securely stored and verified exclusively within the daemon's core.
