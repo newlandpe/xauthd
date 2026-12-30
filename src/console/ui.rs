@@ -12,6 +12,8 @@ use ratatui::widgets::{
 };
 use ratatui::Frame;
 
+const SELECTED_BG: Color = Color::Indexed(237);
+
 pub fn compute_areas(area: Rect) -> UiAreas {
     let header_height = if area.width < 78 { 4 } else { 3 };
     let rows = Layout::vertical([
@@ -306,15 +308,10 @@ fn render_activity(
             let is_cursor = state.activity_cursor_id == Some(event.id);
             let is_selected =
                 selected_range.is_some_and(|(start, end)| (start..=end).contains(&index));
-            let line = format_event_line(event, is_cursor);
+            let line = format_event_line(event, is_cursor, is_selected);
             let item = ListItem::new(line);
             if is_selected {
-                item.style(
-                    Style::default()
-                        .bg(Color::DarkGray)
-                        .fg(Color::White)
-                        .add_modifier(Modifier::BOLD),
-                )
+                item.style(Style::default().bg(SELECTED_BG))
             } else {
                 item
             }
@@ -341,35 +338,67 @@ fn render_activity(
     }
 }
 
-fn format_event_line(event: &Activity, is_cursor: bool) -> Line<'static> {
-    let source_color = match event.source {
-        ActivitySource::Http => Color::Cyan,
-        ActivitySource::Rpc => Color::Blue,
-        ActivitySource::Server => Color::Magenta,
-        ActivitySource::Log => match event.severity {
-            ActivitySeverity::Error => Color::Red,
-            ActivitySeverity::Warn => Color::Yellow,
-            _ => Color::Gray,
-        },
-        ActivitySource::Cmd => Color::Green,
+fn format_event_line(event: &Activity, is_cursor: bool, is_selected: bool) -> Line<'static> {
+    let source_color = if is_selected {
+        match event.source {
+            ActivitySource::Http => Color::LightCyan,
+            ActivitySource::Rpc => Color::LightBlue,
+            ActivitySource::Server => Color::LightMagenta,
+            ActivitySource::Log => match event.severity {
+                ActivitySeverity::Error => Color::LightRed,
+                ActivitySeverity::Warn => Color::LightYellow,
+                _ => Color::Gray,
+            },
+            ActivitySource::Cmd => Color::LightGreen,
+        }
+    } else {
+        match event.source {
+            ActivitySource::Http => Color::Cyan,
+            ActivitySource::Rpc => Color::LightBlue,
+            ActivitySource::Server => Color::Magenta,
+            ActivitySource::Log => match event.severity {
+                ActivitySeverity::Error => Color::Red,
+                ActivitySeverity::Warn => Color::Yellow,
+                _ => Color::Gray,
+            },
+            ActivitySource::Cmd => Color::Green,
+        }
     };
-    let msg_color = match event.severity {
-        ActivitySeverity::Ok => Color::White,
-        ActivitySeverity::Info => Color::Gray,
-        ActivitySeverity::Warn => Color::Yellow,
-        ActivitySeverity::Error => Color::Red,
+    let msg_color = if is_selected {
+        match event.severity {
+            ActivitySeverity::Ok | ActivitySeverity::Info => Color::White,
+            ActivitySeverity::Warn => Color::LightYellow,
+            ActivitySeverity::Error => Color::LightRed,
+        }
+    } else {
+        match event.severity {
+            ActivitySeverity::Ok => Color::Reset,
+            ActivitySeverity::Info => Color::Gray,
+            ActivitySeverity::Warn => Color::Yellow,
+            ActivitySeverity::Error => Color::Red,
+        }
+    };
+    let cursor_color = if is_selected {
+        Color::LightCyan
+    } else {
+        Color::Cyan
+    };
+    let time_color = if is_selected {
+        Color::Gray
+    } else {
+        Color::DarkGray
     };
 
     Line::from(vec![
         Span::styled(
             if is_cursor { "▸" } else { " " },
             Style::default()
-                .fg(Color::Cyan)
+                .fg(cursor_color)
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
             format!("{} ", format_duration(event.elapsed)),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(time_color),
         ),
         Span::styled(
             format!("{} ", event.source.badge()),
@@ -428,18 +457,31 @@ fn render_servers(
             let item = ListItem::new(Line::from(vec![
                 Span::styled(
                     if is_cursor { "▸" } else { " " },
-                    Style::default().fg(Color::Cyan),
+                    Style::default().fg(if is_selected {
+                        Color::LightCyan
+                    } else {
+                        Color::Cyan
+                    }),
                 ),
-                Span::styled("● ", Style::default().fg(Color::Green)),
-                Span::raw(server.clone()),
+                Span::styled(
+                    "● ",
+                    Style::default().fg(if is_selected {
+                        Color::LightGreen
+                    } else {
+                        Color::Green
+                    }),
+                ),
+                Span::styled(
+                    server.clone(),
+                    Style::default().fg(if is_selected {
+                        Color::White
+                    } else {
+                        Color::Reset
+                    }),
+                ),
             ]));
             if is_selected {
-                item.style(
-                    Style::default()
-                        .bg(Color::DarkGray)
-                        .fg(Color::White)
-                        .add_modifier(Modifier::BOLD),
-                )
+                item.style(Style::default().bg(SELECTED_BG))
             } else {
                 item
             }

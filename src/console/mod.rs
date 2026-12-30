@@ -585,4 +585,38 @@ mod tests {
         assert_eq!(lvl, LogLevel::Warn);
         assert_eq!(msg, "xauth_core: Rate limit");
     }
+
+    #[test]
+    fn selected_activity_row_keeps_distinct_timestamp_contrast() {
+        use ratatui::style::Color;
+
+        let dash = Dashboard::new("0.0.0.0:8080".into(), "127.0.0.1:50051".into());
+        dash.record_log(LogLevel::Info, "Migrations applied".into());
+        let snap = dash.snapshot();
+
+        let mut state = ConsoleState::default();
+        state.handle_key(key(KeyCode::Down), &snap);
+
+        let backend = TestBackend::new(90, 24);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut areas = state::UiAreas::default();
+        terminal
+            .draw(|frame| {
+                areas = ui::render(frame, &snap, &mut state);
+            })
+            .unwrap();
+
+        let row_y = areas.activity.y + 1;
+        let buf = terminal.backend().buffer();
+        let mut found_selected = false;
+        for x in (areas.activity.x + 1)..(areas.activity.x + areas.activity.width - 1) {
+            let cell = &buf[(x, row_y)];
+            assert_eq!(cell.bg, Color::Indexed(237));
+            if !cell.symbol().trim().is_empty() {
+                assert_ne!(cell.fg, cell.bg, "Unreadable cell at ({x}, {row_y})");
+                found_selected = true;
+            }
+        }
+        assert!(found_selected);
+    }
 }
