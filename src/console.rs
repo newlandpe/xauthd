@@ -183,8 +183,8 @@ pub fn run(dashboard: Dashboard, stop: Arc<AtomicBool>) -> io::Result<()> {
                         if key.code == KeyCode::Char('c')
                             && key.modifiers.contains(KeyModifiers::CONTROL)
                         {
-                            if let Some(line) = selected_line(&snapshot, &selection) {
-                                copy_line_to_clipboard(&line)?;
+                            if let Some(lines) = selected_lines(&snapshot, &selection) {
+                                copy_line_to_clipboard(&lines)?;
                                 selection.copied = true;
                             } else {
                                 selection.copied = false;
@@ -194,7 +194,14 @@ pub fn run(dashboard: Dashboard, stop: Arc<AtomicBool>) -> io::Result<()> {
                     Event::Mouse(mouse)
                         if mouse.kind == MouseEventKind::Down(MouseButton::Left) =>
                     {
-                        handle_click(areas, &snapshot, mouse.column, mouse.row, &mut selection)?;
+                        handle_click(
+                            areas,
+                            &snapshot,
+                            mouse.column,
+                            mouse.row,
+                            mouse.modifiers,
+                            &mut selection,
+                        )?;
                     }
                     _ => {}
                 }
@@ -243,8 +250,10 @@ impl ActivityFilter {
 #[derive(Default)]
 struct Selection {
     filter: ActivityFilter,
-    activity_row: Option<usize>,
-    server_row: Option<usize>,
+    activity_anchor: Option<usize>,
+    activity_range: Option<(usize, usize)>,
+    server_anchor: Option<usize>,
+    server_range: Option<(usize, usize)>,
     copied: bool,
 }
 
@@ -296,15 +305,16 @@ fn handle_click(
     snapshot: &Snapshot,
     x: u16,
     y: u16,
+    modifiers: KeyModifiers,
     selection: &mut Selection,
 ) -> io::Result<()> {
-    selection.activity_row = None;
-    selection.server_row = None;
     selection.copied = false;
 
     if contains(areas.services, x, y) {
+        clear_row_selection(selection);
         selection.filter = ActivityFilter::All;
     } else if contains(areas.activity, x, y) {
+        clear_row_selection(selection);
         let first_line = areas.activity.y.saturating_add(1);
         selection.filter = match y.saturating_sub(first_line) {
             0 => ActivityFilter::Http,
@@ -312,6 +322,7 @@ fn handle_click(
             _ => ActivityFilter::All,
         };
     } else if contains(areas.backends, x, y) {
+        clear_row_selection(selection);
         selection.filter = ActivityFilter::Server;
     } else if contains(areas.recent_activity, x, y) {
         let row = y.saturating_sub(areas.recent_activity.y.saturating_add(1)) as usize;
@@ -321,44 +332,82 @@ fn handle_click(
             .filter(|event| selection.filter.includes(event))
             .count();
         if y > areas.recent_activity.y && row < event_count {
-            selection.activity_row = Some(row);
+            let anchor = if modifiers.contains(KeyModifiers::SHIFT) {
+                selection.activity_anchor.unwrap_or(row)
+            } else {
+                row
+            };
+            selection.activity_anchor = Some(anchor);
+            selection.activity_range = Some((anchor.min(row), anchor.max(row)));
+            selection.server_anchor = None;
+            selection.server_range = None;
         }
     } else if contains(areas.connected_servers, x, y) {
         let row = y.saturating_sub(areas.connected_servers.y.saturating_add(1)) as usize;
         if y > areas.connected_servers.y && row < snapshot.connected_servers.len() {
-            selection.server_row = Some(row);
+            let anchor = if modifiers.contains(KeyModifiers::SHIFT) {
+                selection.server_anchor.unwrap_or(row)
+            } else {
+                row
+            };
+            selection.server_anchor = Some(anchor);
+            selection.server_range = Some((anchor.min(row), anchor.max(row)));
+            selection.activity_anchor = None;
+            selection.activity_range = None;
         }
     }
 
-    if let Some(line) = selected_line(snapshot, selection) {
-        copy_line_to_clipboard(&line)?;
+    if let Some(lines) = selected_lines(snapshot, selection) {
+        copy_line_to_clipboard(&lines)?;
         selection.copied = true;
     }
     Ok(())
 }
 
-fn selected_line(snapshot: &Snapshot, selection: &Selection) -> Option<String> {
-    if let Some(index) = selection.activity_row {
-        return snapshot
+fn clear_row_selection(selection: &mut Selection) {
+    selection.activity_anchor = None;
+    selection.activity_range = None;
+    selection.server_anchor = None;
+    selection.server_range = None;
+}
+
+fn selected_lines(snapshot: &Snapshot, selection: &Selection) -> Option<String> {
+    if let Some((start, end)) = selection.activity_range {
+        let events: Vec<&Activity> = snapshot
             .events
             .iter()
             .filter(|event| selection.filter.includes(event))
             .rev()
-            .nth(index)
-            .map(|event| {
-                format!(
-                    "+{:>5.1}s {:<6} {}",
-                    event.elapsed.as_secs_f64(),
-                    event.source,
-                    event.message
-                )
-            });
+            .collect();
+        return (end < events.len()).then(|| {
+            events[start..=end]
+                .iter()
+                .map(|event| activity_line(event))
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
     }
 
-    selection
-        .server_row
-        .and_then(|index| snapshot.connected_servers.get(index))
-        .map(|server| format!("● {server}"))
+    if let Some((start, end)) = selection.server_range {
+        return (end < snapshot.connected_servers.len()).then(|| {
+            snapshot.connected_servers[start..=end]
+                .iter()
+                .map(|server| format!("● {server}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+    }
+
+    None
+}
+
+fn activity_line(event: &Activity) -> String {
+    format!(
+        "+{:>5.1}s {:<6} {}",
+        event.elapsed.as_secs_f64(),
+        event.source,
+        event.message
+    )
 }
 
 fn copy_line_to_clipboard(line: &str) -> io::Result<()> {
@@ -508,7 +557,10 @@ fn render(frame: &mut Frame<'_>, snapshot: &Snapshot, selection: &Selection) {
                 ),
                 Span::styled(event.message.clone(), Style::default().fg(color)),
             ]));
-            if selection.activity_row == Some(index) {
+            if selection
+                .activity_range
+                .is_some_and(|(start, end)| (start..=end).contains(&index))
+            {
                 item.style(Style::default().add_modifier(Modifier::REVERSED))
             } else {
                 item
@@ -533,7 +585,10 @@ fn render(frame: &mut Frame<'_>, snapshot: &Snapshot, selection: &Selection) {
                 Span::styled("● ", Style::default().fg(Color::Green)),
                 Span::raw(server.clone()),
             ]));
-            if selection.server_row == Some(index) {
+            if selection
+                .server_range
+                .is_some_and(|(start, end)| (start..=end).contains(&index))
+            {
                 item.style(Style::default().add_modifier(Modifier::REVERSED))
             } else {
                 item
@@ -549,32 +604,47 @@ fn render(frame: &mut Frame<'_>, snapshot: &Snapshot, selection: &Selection) {
         areas.connected_servers,
     );
 
-    let selected_text = if let Some(index) = selection.activity_row {
-        snapshot
-            .events
-            .iter()
-            .filter(|event| selection.filter.includes(event))
-            .rev()
-            .nth(index)
-            .map(|event| format!(" · {}", event.message))
-            .unwrap_or_default()
-    } else if let Some(index) = selection.server_row {
-        snapshot
-            .connected_servers
-            .get(index)
-            .map(|server| format!(" · {server}"))
-            .unwrap_or_default()
+    let selected_count = if let Some((start, end)) = selection.activity_range {
+        Some(end - start + 1)
+    } else if let Some((start, end)) = selection.server_range {
+        Some(end - start + 1)
+    } else {
+        None
+    };
+    let selected_text = if let Some((start, end)) = selection.activity_range {
+        if start != end {
+            format!(" · {} rows selected", end - start + 1)
+        } else {
+            snapshot
+                .events
+                .iter()
+                .filter(|event| selection.filter.includes(event))
+                .rev()
+                .nth(start)
+                .map(|event| format!(" · {}", event.message))
+                .unwrap_or_default()
+        }
+    } else if let Some((start, end)) = selection.server_range {
+        if start != end {
+            format!(" · {} servers selected", end - start + 1)
+        } else {
+            snapshot
+                .connected_servers
+                .get(start)
+                .map(|server| format!(" · {server}"))
+                .unwrap_or_default()
+        }
     } else {
         String::new()
     };
     frame.render_widget(
         Paragraph::new(format!(
-            " {}{}{} · Ctrl+C: copy row · q / Esc: quit ",
+            " {}{}{} · Shift+click range · Ctrl+C copy · q / Esc quit ",
             selection.filter.label(),
             selected_text,
             if selection.copied {
                 " · copied"
-            } else if selection.activity_row.is_some() || selection.server_row.is_some() {
+            } else if selected_count.is_some() {
                 " · selected"
             } else {
                 ""
