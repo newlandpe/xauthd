@@ -1,5 +1,8 @@
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use ratatui::layout::{Constraint, Layout};
+use crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
+    MouseButton, MouseEventKind,
+};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph, Wrap};
@@ -155,37 +158,164 @@ fn push_event(data: &mut DashboardData, source: &str, message: String, failed: b
 }
 
 pub fn run(dashboard: Dashboard, stop: Arc<AtomicBool>) -> io::Result<()> {
-    ratatui::run(|terminal| loop {
-        if stop.load(Ordering::Relaxed) {
-            return Ok(());
-        }
+    ratatui::run(|terminal| {
+        crossterm::execute!(io::stdout(), EnableMouseCapture)?;
+        let _mouse_capture = MouseCaptureGuard;
+        let mut selection = Selection::default();
 
-        let snapshot = dashboard.snapshot();
-        terminal.draw(|frame| render(frame, &snapshot))?;
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                return Ok(());
+            }
 
-        if event::poll(Duration::from_millis(100))? {
-            if let Event::Key(key) = event::read()? {
-                let quit = key.kind == KeyEventKind::Press
-                    && (key.code == KeyCode::Esc
-                        || key.code == KeyCode::Char('q')
-                        || (key.code == KeyCode::Char('c')
-                            && key.modifiers.contains(KeyModifiers::CONTROL)));
-                if quit {
-                    return Ok(());
+            let snapshot = dashboard.snapshot();
+            let areas = DashboardAreas::new(terminal.size()?.into());
+            terminal.draw(|frame| render(frame, &snapshot, &selection))?;
+
+            if event::poll(Duration::from_millis(100))? {
+                match event::read()? {
+                    Event::Key(key) if key.kind == KeyEventKind::Press => {
+                        let quit = key.code == KeyCode::Esc
+                            || key.code == KeyCode::Char('q')
+                            || (key.code == KeyCode::Char('c')
+                                && key.modifiers.contains(KeyModifiers::CONTROL));
+                        if quit {
+                            return Ok(());
+                        }
+                    }
+                    Event::Mouse(mouse)
+                        if mouse.kind == MouseEventKind::Down(MouseButton::Left) =>
+                    {
+                        handle_click(areas, &snapshot, mouse.column, mouse.row, &mut selection);
+                    }
+                    _ => {}
                 }
             }
         }
     })
 }
 
-fn render(frame: &mut Frame<'_>, snapshot: &Snapshot) {
-    let areas = Layout::vertical([
-        Constraint::Length(3),
-        Constraint::Length(7),
-        Constraint::Min(5),
-        Constraint::Length(1),
-    ])
-    .split(frame.area());
+struct MouseCaptureGuard;
+
+impl Drop for MouseCaptureGuard {
+    fn drop(&mut self) {
+        let _ = crossterm::execute!(io::stdout(), DisableMouseCapture);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    Services,
+    Activity,
+    Backends,
+    RecentActivity,
+    ConnectedServers,
+}
+
+#[derive(Default)]
+struct Selection {
+    panel: Option<Panel>,
+    activity_row: Option<usize>,
+    server_row: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct DashboardAreas {
+    title: Rect,
+    summary: Rect,
+    services: Rect,
+    activity: Rect,
+    backends: Rect,
+    recent_activity: Rect,
+    connected_servers: Rect,
+    footer: Rect,
+}
+
+impl DashboardAreas {
+    fn new(area: Rect) -> Self {
+        let rows = Layout::vertical([
+            Constraint::Length(3),
+            Constraint::Length(7),
+            Constraint::Min(5),
+            Constraint::Length(1),
+        ])
+        .split(area);
+        let panels = Layout::horizontal([
+            Constraint::Percentage(40),
+            Constraint::Percentage(35),
+            Constraint::Percentage(25),
+        ])
+        .split(rows[1]);
+        let lower = Layout::horizontal([Constraint::Percentage(72), Constraint::Percentage(28)])
+            .split(rows[2]);
+
+        Self {
+            title: rows[0],
+            summary: rows[1],
+            services: panels[0],
+            activity: panels[1],
+            backends: panels[2],
+            recent_activity: lower[0],
+            connected_servers: lower[1],
+            footer: rows[3],
+        }
+    }
+}
+
+fn handle_click(
+    areas: DashboardAreas,
+    snapshot: &Snapshot,
+    x: u16,
+    y: u16,
+    selection: &mut Selection,
+) {
+    selection.activity_row = None;
+    selection.server_row = None;
+
+    if contains(areas.services, x, y) {
+        selection.panel = Some(Panel::Services);
+    } else if contains(areas.activity, x, y) {
+        selection.panel = Some(Panel::Activity);
+    } else if contains(areas.backends, x, y) {
+        selection.panel = Some(Panel::Backends);
+    } else if contains(areas.recent_activity, x, y) {
+        selection.panel = Some(Panel::RecentActivity);
+        let row = y.saturating_sub(areas.recent_activity.y.saturating_add(1)) as usize;
+        if y > areas.recent_activity.y && row < snapshot.events.len() {
+            selection.activity_row = Some(row);
+        }
+    } else if contains(areas.connected_servers, x, y) {
+        selection.panel = Some(Panel::ConnectedServers);
+        let row = y.saturating_sub(areas.connected_servers.y.saturating_add(1)) as usize;
+        if y > areas.connected_servers.y && row < snapshot.connected_servers.len() {
+            selection.server_row = Some(row);
+        }
+    }
+}
+
+fn contains(area: Rect, x: u16, y: u16) -> bool {
+    x >= area.x
+        && x < area.x.saturating_add(area.width)
+        && y >= area.y
+        && y < area.y.saturating_add(area.height)
+}
+
+fn panel_block(title: &'static str, selected: bool) -> Block<'static> {
+    let border_style = if selected {
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    };
+    Block::default()
+        .borders(Borders::ALL)
+        .title(title)
+        .border_style(border_style)
+}
+
+fn render(frame: &mut Frame<'_>, snapshot: &Snapshot, selection: &Selection) {
+    let areas = DashboardAreas::new(frame.area());
 
     let title = Paragraph::new(Line::from(vec![
         Span::styled(
@@ -203,14 +333,14 @@ fn render(frame: &mut Frame<'_>, snapshot: &Snapshot) {
         ),
     ]))
     .block(Block::default().borders(Borders::ALL));
-    frame.render_widget(title, areas[0]);
+    frame.render_widget(title, areas.title);
 
     let panels = Layout::horizontal([
         Constraint::Percentage(40),
         Constraint::Percentage(35),
         Constraint::Percentage(25),
     ])
-    .split(areas[1]);
+    .split(areas.summary);
 
     let status = Paragraph::new(vec![
         Line::from(format!(
@@ -220,7 +350,10 @@ fn render(frame: &mut Frame<'_>, snapshot: &Snapshot) {
         Line::from(format!("Web          {}", snapshot.web_address)),
         Line::from(format!("NDJSON-RPC   {}", snapshot.rpc_address)),
     ])
-    .block(Block::default().borders(Borders::ALL).title(" Services "))
+    .block(panel_block(
+        " Services ",
+        selection.panel == Some(Panel::Services),
+    ))
     .wrap(Wrap { trim: true });
     frame.render_widget(status, panels[0]);
 
@@ -235,7 +368,10 @@ fn render(frame: &mut Frame<'_>, snapshot: &Snapshot) {
         )),
         Line::from("Database connected"),
     ])
-    .block(Block::default().borders(Borders::ALL).title(" Activity "))
+    .block(panel_block(
+        " Activity ",
+        selection.panel == Some(Panel::Activity),
+    ))
     .wrap(Wrap { trim: true });
     frame.render_widget(traffic, panels[1]);
 
@@ -243,23 +379,25 @@ fn render(frame: &mut Frame<'_>, snapshot: &Snapshot) {
         Line::from(format!("Connected: {}", snapshot.connected_servers.len())),
         Line::from("Live server links"),
     ])
-    .block(Block::default().borders(Borders::ALL).title(" Backends "))
+    .block(panel_block(
+        " Backends ",
+        selection.panel == Some(Panel::Backends),
+    ))
     .wrap(Wrap { trim: true });
     frame.render_widget(servers, panels[2]);
 
-    let lower = Layout::horizontal([Constraint::Percentage(72), Constraint::Percentage(28)])
-        .split(areas[2]);
     let events: Vec<ListItem> = snapshot
         .events
         .iter()
         .rev()
-        .map(|event| {
+        .enumerate()
+        .map(|(index, event)| {
             let color = if event.failed {
                 Color::Red
             } else {
                 Color::Green
             };
-            ListItem::new(Line::from(vec![
+            let item = ListItem::new(Line::from(vec![
                 Span::styled(
                     format!("+{:>5.1}s ", event.elapsed.as_secs_f64()),
                     Style::default().fg(Color::DarkGray),
@@ -271,40 +409,49 @@ fn render(frame: &mut Frame<'_>, snapshot: &Snapshot) {
                         .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(event.message.clone(), Style::default().fg(color)),
-            ]))
+            ]));
+            if selection.activity_row == Some(index) {
+                item.style(Style::default().bg(Color::Blue))
+            } else {
+                item
+            }
         })
         .collect();
     frame.render_widget(
-        List::new(events).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(" Recent activity "),
-        ),
-        lower[0],
+        List::new(events).block(panel_block(
+            " Recent activity ",
+            selection.panel == Some(Panel::RecentActivity),
+        )),
+        areas.recent_activity,
     );
 
     let server_items: Vec<ListItem> = snapshot
         .connected_servers
         .iter()
-        .map(|server| {
-            ListItem::new(Line::from(vec![
+        .enumerate()
+        .map(|(index, server)| {
+            let item = ListItem::new(Line::from(vec![
                 Span::styled("● ", Style::default().fg(Color::Green)),
                 Span::raw(server.clone()),
-            ]))
+            ]));
+            if selection.server_row == Some(index) {
+                item.style(Style::default().bg(Color::Blue))
+            } else {
+                item
+            }
         })
         .collect();
     frame.render_widget(
-        List::new(server_items).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(" Connected servers "),
-        ),
-        lower[1],
+        List::new(server_items).block(panel_block(
+            " Connected servers ",
+            selection.panel == Some(Panel::ConnectedServers),
+        )),
+        areas.connected_servers,
     );
 
     frame.render_widget(
         Paragraph::new(" q / Esc / Ctrl-C: quit ").style(Style::default().fg(Color::DarkGray)),
-        areas[3],
+        areas.footer,
     );
 }
 
