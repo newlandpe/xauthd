@@ -539,7 +539,6 @@ impl ConsoleState {
                 self.command_cursor = 0;
                 Action::None
             }
-            KeyCode::Char(' ') if self.command_cursor == 0 => Action::None,
             KeyCode::Up => {
                 if !self.command_history.is_empty() {
                     let next_idx = match self.history_index {

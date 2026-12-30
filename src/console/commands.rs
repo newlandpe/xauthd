@@ -134,8 +134,11 @@ pub fn complete_command(input: &str) -> Option<String> {
 
 pub fn command_hint(input: &str) -> &'static str {
     let trimmed = input.trim_start();
-    if trimmed.is_empty() {
+    if input.is_empty() {
         return "help | status | servers | user | unban | ban | reset-password | create-oauth-client | clear | stop";
+    }
+    if trimmed.is_empty() {
+        return "";
     }
     let lower = trimmed.to_ascii_lowercase();
     let first = lower.split_whitespace().next().unwrap_or("");
