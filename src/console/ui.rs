@@ -196,7 +196,7 @@ fn render_filter_bar(
 ) -> [(ActivityFilter, Rect); 6] {
     let mut pills = [(ActivityFilter::All, Rect::default()); 6];
     let mut x = area.x;
-    let right_reserve: u16 = if state.mode == InputMode::Search || !state.search_query.is_empty() {
+    let right_reserve: u16 = if state.mode != InputMode::Search && !state.search_query.is_empty() {
         (state.search_query.chars().count() as u16 + 6).min(area.width / 2)
     } else {
         10
@@ -235,15 +235,12 @@ fn render_filter_bar(
         1,
     );
     let search_line = if state.mode == InputMode::Search {
-        Line::from(vec![
-            Span::styled(
-                "/ ",
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(&state.search_query, Style::default().fg(Color::Yellow)),
-        ])
+        Line::from(vec![Span::styled(
+            "/ search ",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        )])
     } else if !state.search_query.is_empty() {
         Line::from(vec![Span::styled(
             format!("/ {} ", state.search_query),
@@ -256,11 +253,6 @@ fn render_filter_bar(
         )])
     };
     frame.render_widget(Paragraph::new(search_line.right_aligned()), search_rect);
-
-    if state.mode == InputMode::Search && search_rect.width > 1 {
-        let cursor_x = search_rect.x + search_rect.width.saturating_sub(1);
-        frame.set_cursor_position((cursor_x, search_rect.y));
-    }
 
     pills
 }
@@ -634,8 +626,12 @@ fn render_servers(
 }
 
 fn render_command(frame: &mut Frame<'_>, area: Rect, state: &ConsoleState) {
-    let focused = state.mode == InputMode::Command;
-    let title = if focused {
+    let command_focused = state.mode == InputMode::Command;
+    let search_focused = state.mode == InputMode::Search;
+    let focused = command_focused || search_focused;
+    let title = if search_focused {
+        " ▸ Search · Enter keep · Esc clear "
+    } else if command_focused {
         " ▸ Command · Enter run · Tab complete · Esc cancel "
     } else {
         " Command "
@@ -663,7 +659,22 @@ fn render_command(frame: &mut Frame<'_>, area: Rect, state: &ConsoleState) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    if focused {
+    if search_focused {
+        let line = Line::from(vec![
+            Span::styled(
+                "/ ",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(&state.search_query, Style::default().fg(Color::Yellow)),
+        ]);
+        let cursor_column = 2 + state.search_query.chars().count() as u16;
+        let scroll = cursor_column.saturating_sub(inner.width.saturating_sub(1));
+        let cursor_x = inner.x + cursor_column.saturating_sub(scroll).min(inner.width - 1);
+        frame.render_widget(Paragraph::new(line).scroll((0, scroll)), inner);
+        frame.set_cursor_position((cursor_x, inner.y));
+    } else if command_focused {
         let hint = commands::command_hint(&state.command_input);
         let line = Line::from(vec![
             Span::styled(
