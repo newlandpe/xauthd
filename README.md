@@ -27,7 +27,7 @@ mkdir -p "$config_dir"
 cp xauthd.example.toml "$config_dir/xauthd.toml"
 ```
 
-If the XDG configuration file is missing at startup, `xauthd` migrates an existing `xauthd.toml` found beside the executable or in one of its parent directories. If no legacy file exists, it creates the default configuration in the XDG directory.
+If the XDG configuration file is missing at startup, `xauthd` creates the default configuration in the XDG directory.
 
 Configure your database connection, password hashing algorithm, and `[auth_flow]` chains.
 
@@ -182,7 +182,7 @@ issuer_url = "http://localhost:8080"
 | `public_dir` | Path to the directory for static assets (CSS, JS, images). Files are served under the `/static/` URL prefix. Leave empty to disable. |
 | `issuer_url` | Public base URL advertised by `/.well-known/openid-configuration` (default: `http://localhost:8080`). |
 
-Relative database, key, template, and public asset paths are resolved from the XDG configuration directory. If the referenced path does not exist there, `xauthd` checks the executable's directory and its parent directories before creating or using a path in the XDG configuration directory.
+Relative database and RSA key paths are resolved from the XDG configuration directory. Template and public asset directories are checked there first; if they are missing, `xauthd` checks the executable's directory and its parent directories.
 
 The daemon will **panic on startup** if `templates_dir` does not exist. Create it before running:
 ```bash

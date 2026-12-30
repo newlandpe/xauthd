@@ -144,20 +144,11 @@ impl Settings {
         let executable = std::env::current_exe().ok();
         let config_path = find_config_path()?;
         if !config_path.is_file() {
-            if let Some(legacy_config_path) = find_legacy_config_path(executable.as_deref()) {
-                tracing::info!(
-                    "Migrating configuration from '{}' to '{}'",
-                    legacy_config_path.display(),
-                    config_path.display()
-                );
-                migrate_config(&legacy_config_path, &config_path)?;
-            } else {
-                tracing::info!(
-                    "Configuration file '{}' not found, creating the default configuration...",
-                    config_path.display()
-                );
-                create_default_config(&config_path)?;
-            }
+            tracing::info!(
+                "Configuration file '{}' not found, creating the default configuration...",
+                config_path.display()
+            );
+            create_default_config(&config_path)?;
         }
 
         let s = Config::builder()
@@ -166,13 +157,9 @@ impl Settings {
 
         let mut settings: Self = s.try_deserialize()?;
         let config_dir = config_path.parent().unwrap_or_else(|| Path::new("."));
-        settings.database.url =
-            resolve_sqlite_url(config_dir, &settings.database.url, executable.as_deref());
-        settings.jwt.rsa_private_key_path = resolve_file_path(
-            config_dir,
-            &settings.jwt.rsa_private_key_path,
-            executable.as_deref(),
-        );
+        settings.database.url = resolve_sqlite_url(config_dir, &settings.database.url);
+        settings.jwt.rsa_private_key_path =
+            resolve_file_path(config_dir, &settings.jwt.rsa_private_key_path);
         settings.web.templates_dir = resolve_directory_path(
             config_dir,
             &settings.web.templates_dir,
@@ -214,26 +201,8 @@ fn config_path_from_environment(
     Some(config_home.join("xauthd").join("xauthd.toml"))
 }
 
-fn find_legacy_config_path(executable: Option<&Path>) -> Option<PathBuf> {
-    let executable_dir = executable?.parent()?;
-    executable_dir
-        .ancestors()
-        .map(|directory| directory.join("xauthd.toml"))
-        .find(|path| path.is_file())
-}
-
 fn create_default_config(config_path: &Path) -> Result<(), ConfigError> {
     create_config_file(config_path, DEFAULT_CONFIG.as_bytes())
-}
-
-fn migrate_config(source_path: &Path, destination_path: &Path) -> Result<(), ConfigError> {
-    let config_contents = fs::read(source_path).map_err(|error| {
-        ConfigError::Message(format!(
-            "failed to read legacy configuration '{}': {error}",
-            source_path.display()
-        ))
-    })?;
-    create_config_file(destination_path, &config_contents)
 }
 
 fn create_config_file(config_path: &Path, contents: &[u8]) -> Result<(), ConfigError> {
@@ -290,14 +259,13 @@ fn create_config_directory(path: &Path) -> std::io::Result<()> {
     }
 }
 
-fn resolve_file_path(config_dir: &Path, value: &str, executable: Option<&Path>) -> String {
+fn resolve_file_path(config_dir: &Path, value: &str) -> String {
     let path = Path::new(value);
     if path.is_absolute() || value.is_empty() {
         return value.to_owned();
     }
 
-    find_existing_relative_path(config_dir, path, executable, Path::is_file)
-        .unwrap_or_else(|| normalize_path(&config_dir.join(path)))
+    normalize_path(&config_dir.join(path))
         .to_string_lossy()
         .into_owned()
 }
@@ -308,36 +276,34 @@ fn resolve_directory_path(config_dir: &Path, value: &str, executable: Option<&Pa
         return value.to_owned();
     }
 
-    find_existing_relative_path(config_dir, path, executable, Path::is_dir)
-        .unwrap_or_else(|| normalize_path(&config_dir.join(path)))
-        .to_string_lossy()
-        .into_owned()
-}
-
-fn find_existing_relative_path(
-    config_dir: &Path,
-    path: &Path,
-    executable: Option<&Path>,
-    is_valid: fn(&Path) -> bool,
-) -> Option<PathBuf> {
     let config_relative_path = config_dir.join(path);
-    if is_valid(&config_relative_path) {
-        return Some(normalize_path(&config_relative_path));
+    if config_relative_path.is_dir() {
+        return normalize_path(&config_relative_path)
+            .to_string_lossy()
+            .into_owned();
     }
 
-    let executable_dir = executable?.parent()?;
-    executable_dir
-        .ancestors()
-        .map(|directory| directory.join(path))
-        .find(|candidate| is_valid(candidate))
-        .map(|candidate| normalize_path(&candidate))
+    if let Some(executable_dir) = executable.and_then(Path::parent) {
+        for directory in executable_dir.ancestors() {
+            let application_relative_path = directory.join(path);
+            if application_relative_path.is_dir() {
+                return normalize_path(&application_relative_path)
+                    .to_string_lossy()
+                    .into_owned();
+            }
+        }
+    }
+
+    normalize_path(&config_relative_path)
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn normalize_path(path: &Path) -> PathBuf {
     path.components().collect()
 }
 
-fn resolve_sqlite_url(config_dir: &Path, url: &str, executable: Option<&Path>) -> String {
+fn resolve_sqlite_url(config_dir: &Path, url: &str) -> String {
     let Some(database_and_query) = url.strip_prefix("sqlite://") else {
         return url.to_owned();
     };
@@ -351,8 +317,7 @@ fn resolve_sqlite_url(config_dir: &Path, url: &str, executable: Option<&Path>) -
         return url.to_owned();
     }
 
-    let absolute_path = find_existing_relative_path(config_dir, path, executable, Path::is_file)
-        .unwrap_or_else(|| normalize_path(&config_dir.join(path)));
+    let absolute_path = normalize_path(&config_dir.join(path));
     match query {
         Some(query) => format!("sqlite://{}?{}", absolute_path.display(), query),
         None => format!("sqlite://{}", absolute_path.display()),
@@ -435,29 +400,6 @@ mod tests {
         assert_eq!(fs::read_to_string(config_path).unwrap(), DEFAULT_CONFIG);
     }
 
-    #[test]
-    fn migrates_legacy_config_from_application_directory() {
-        let temp = TestDirectory::new();
-        let application_dir = temp.path().join("application");
-        let executable = application_dir.join("target/release/xauth-core");
-        let legacy_config = application_dir.join("xauthd.toml");
-        let destination = temp.path().join("home/.config/xauthd/xauthd.toml");
-        fs::create_dir_all(&application_dir).unwrap();
-        fs::write(&legacy_config, "[network]\nrpc_secret = \"custom\"\n").unwrap();
-
-        assert_eq!(
-            find_legacy_config_path(Some(&executable)),
-            Some(legacy_config.clone())
-        );
-
-        migrate_config(&legacy_config, &destination).unwrap();
-
-        assert_eq!(
-            fs::read_to_string(destination).unwrap(),
-            "[network]\nrpc_secret = \"custom\"\n"
-        );
-    }
-
     #[cfg(unix)]
     #[test]
     fn creates_default_config_with_private_permissions() {
@@ -486,11 +428,11 @@ mod tests {
         let config_dir = Path::new("/home/tester/.config/xauthd");
 
         assert_eq!(
-            resolve_file_path(config_dir, "private_key.pem", None),
+            resolve_file_path(config_dir, "private_key.pem"),
             "/home/tester/.config/xauthd/private_key.pem"
         );
         assert_eq!(
-            resolve_file_path(config_dir, "/etc/xauthd/private_key.pem", None),
+            resolve_file_path(config_dir, "/etc/xauthd/private_key.pem"),
             "/etc/xauthd/private_key.pem"
         );
     }
@@ -500,8 +442,7 @@ mod tests {
         assert_eq!(
             resolve_sqlite_url(
                 Path::new("/home/tester/.config/xauthd"),
-                "sqlite://data.sqlite?mode=rwc",
-                None
+                "sqlite://data.sqlite?mode=rwc"
             ),
             "sqlite:///home/tester/.config/xauthd/data.sqlite?mode=rwc"
         );
@@ -514,29 +455,8 @@ mod tests {
             "sqlite::memory:",
             "postgres://localhost/xauthd",
         ] {
-            assert_eq!(resolve_sqlite_url(Path::new("/tmp/config"), url, None), url);
+            assert_eq!(resolve_sqlite_url(Path::new("/tmp/config"), url), url);
         }
-    }
-
-    #[test]
-    fn reuses_existing_database_next_to_application_after_migration() {
-        let temp = TestDirectory::new();
-        let config_dir = temp.path().join("home/.config/xauthd");
-        let application_dir = temp.path().join("application");
-        let executable = application_dir.join("target/release/xauth-core");
-        let database_path = application_dir.join("data.sqlite");
-        fs::create_dir_all(&config_dir).unwrap();
-        fs::create_dir_all(&application_dir).unwrap();
-        fs::write(&database_path, b"existing database").unwrap();
-
-        assert_eq!(
-            resolve_sqlite_url(
-                &config_dir,
-                "sqlite://data.sqlite?mode=rwc",
-                Some(&executable)
-            ),
-            format!("sqlite://{}?mode=rwc", database_path.display())
-        );
     }
 
     #[test]
