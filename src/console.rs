@@ -194,7 +194,7 @@ pub fn run(dashboard: Dashboard, stop: Arc<AtomicBool>) -> io::Result<()> {
                     Event::Mouse(mouse)
                         if mouse.kind == MouseEventKind::Down(MouseButton::Left) =>
                     {
-                        handle_click(areas, &snapshot, mouse.column, mouse.row, &mut selection);
+                        handle_click(areas, &snapshot, mouse.column, mouse.row, &mut selection)?;
                     }
                     _ => {}
                 }
@@ -297,7 +297,7 @@ fn handle_click(
     x: u16,
     y: u16,
     selection: &mut Selection,
-) {
+) -> io::Result<()> {
     selection.activity_row = None;
     selection.server_row = None;
     selection.copied = false;
@@ -329,6 +329,12 @@ fn handle_click(
             selection.server_row = Some(row);
         }
     }
+
+    if let Some(line) = selected_line(snapshot, selection) {
+        copy_line_to_clipboard(&line)?;
+        selection.copied = true;
+    }
+    Ok(())
 }
 
 fn selected_line(snapshot: &Snapshot, selection: &Selection) -> Option<String> {
@@ -356,10 +362,55 @@ fn selected_line(snapshot: &Snapshot, selection: &Selection) -> Option<String> {
 }
 
 fn copy_line_to_clipboard(line: &str) -> io::Result<()> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some()
+        && copy_with_command("wl-copy", &[], line, true).is_ok()
+    {
+        return Ok(());
+    }
+    if std::env::var_os("DISPLAY").is_some()
+        && copy_with_command("xclip", &["-selection", "clipboard", "-in"], line, false).is_ok()
+    {
+        return Ok(());
+    }
+
     let encoded = BASE64_STANDARD.encode(line.as_bytes());
     let mut stdout = io::stdout().lock();
     write!(stdout, "\x1b]52;c;{encoded}\x07")?;
     stdout.flush()
+}
+
+fn copy_with_command(
+    program: &str,
+    args: &[&str],
+    line: &str,
+    wait_for_exit: bool,
+) -> io::Result<()> {
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    let mut stdin = child.stdin.take().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::BrokenPipe, "clipboard process has no stdin")
+    })?;
+    stdin.write_all(line.as_bytes())?;
+    drop(stdin);
+
+    if wait_for_exit {
+        let status = child.wait()?;
+        if !status.success() {
+            return Err(io::Error::other("clipboard command failed"));
+        }
+    } else {
+        std::thread::sleep(Duration::from_millis(30));
+        if let Some(status) = child.try_wait()? {
+            if !status.success() {
+                return Err(io::Error::other("clipboard command failed"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn contains(area: Rect, x: u16, y: u16) -> bool {
