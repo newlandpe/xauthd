@@ -111,7 +111,11 @@ fn render_header(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::DarkGray))
+        .border_style(
+            Style::default()
+                .fg(Color::DarkGray)
+                .add_modifier(Modifier::DIM),
+        )
         .title(Line::from(vec![
             Span::styled(
                 " xauthd",
@@ -260,33 +264,39 @@ fn render_activity(
     let visible = state.visible_events(snapshot);
     let total = snapshot.events.len();
     let shown = visible.len();
-    let title = if let Some(srv) = &state.server_filter {
-        format!(" Activity · {srv} ({shown}/{total}) ")
+    let title_body = if let Some(srv) = &state.server_filter {
+        format!("Activity · {srv} ({shown}/{total})")
     } else if shown == total {
-        format!(" Activity ({shown}) ")
+        format!("Activity ({shown})")
     } else {
-        format!(" Activity ({shown}/{total}) ")
+        format!("Activity ({shown}/{total})")
     };
 
-    let border_color = if state.pane == ActivePane::Activity && state.mode == InputMode::Normal {
-        Color::Cyan
+    let focused = state.pane == ActivePane::Activity && state.mode == InputMode::Normal;
+    let border_style = if focused {
+        Style::default().fg(Color::Blue)
     } else {
-        Color::DarkGray
+        Style::default()
+            .fg(Color::DarkGray)
+            .add_modifier(Modifier::DIM)
+    };
+    let title = if focused {
+        format!(" ▸ {title_body} ")
+    } else {
+        format!(" {title_body} ")
+    };
+    let title_style = if focused {
+        Style::default()
+            .fg(Color::Blue)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Color::DarkGray)
     };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(border_color))
-        .title(Span::styled(
-            title,
-            Style::default()
-                .fg(if state.pane == ActivePane::Activity {
-                    Color::Cyan
-                } else {
-                    Color::DarkGray
-                })
-                .add_modifier(Modifier::BOLD),
-        ));
+        .border_style(border_style)
+        .title(Span::styled(title, title_style));
 
     if visible.is_empty() {
         let empty = if snapshot.events.is_empty() {
@@ -329,7 +339,21 @@ fn render_activity(
         frame.render_stateful_widget(
             Scrollbar::new(ScrollbarOrientation::VerticalRight)
                 .begin_symbol(None)
-                .end_symbol(None),
+                .end_symbol(None)
+                .thumb_symbol("┃")
+                .track_symbol(Some("│"))
+                .thumb_style(if focused {
+                    Style::default().fg(Color::Blue)
+                } else {
+                    Style::default()
+                        .fg(Color::DarkGray)
+                        .add_modifier(Modifier::DIM)
+                })
+                .track_style(
+                    Style::default()
+                        .fg(Color::DarkGray)
+                        .add_modifier(Modifier::DIM),
+                ),
             area.inner(Margin {
                 horizontal: 0,
                 vertical: 1,
@@ -456,25 +480,31 @@ fn render_servers(
     state: &mut ConsoleState,
 ) {
     let count = snapshot.connected_servers.len();
-    let border_color = if state.pane == ActivePane::Servers && state.mode == InputMode::Normal {
-        Color::Cyan
+    let focused = state.pane == ActivePane::Servers && state.mode == InputMode::Normal;
+    let border_style = if focused {
+        Style::default().fg(Color::Blue)
     } else {
-        Color::DarkGray
+        Style::default()
+            .fg(Color::DarkGray)
+            .add_modifier(Modifier::DIM)
+    };
+    let title = if focused {
+        format!(" ▸ Servers ({count}) ")
+    } else {
+        format!(" Servers ({count}) ")
+    };
+    let title_style = if focused {
+        Style::default()
+            .fg(Color::Blue)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Color::DarkGray)
     };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(border_color))
-        .title(Span::styled(
-            format!(" Servers ({count}) "),
-            Style::default()
-                .fg(if state.pane == ActivePane::Servers {
-                    Color::Cyan
-                } else {
-                    Color::DarkGray
-                })
-                .add_modifier(Modifier::BOLD),
-        ));
+        .border_style(border_style)
+        .title(Span::styled(title, title_style));
 
     if snapshot.connected_servers.is_empty() {
         let p = Paragraph::new("No servers connected")
@@ -569,7 +599,21 @@ fn render_servers(
         frame.render_stateful_widget(
             Scrollbar::new(ScrollbarOrientation::VerticalRight)
                 .begin_symbol(None)
-                .end_symbol(None),
+                .end_symbol(None)
+                .thumb_symbol("┃")
+                .track_symbol(Some("│"))
+                .thumb_style(if focused {
+                    Style::default().fg(Color::Blue)
+                } else {
+                    Style::default()
+                        .fg(Color::DarkGray)
+                        .add_modifier(Modifier::DIM)
+                })
+                .track_style(
+                    Style::default()
+                        .fg(Color::DarkGray)
+                        .add_modifier(Modifier::DIM),
+                ),
             area.inner(Margin {
                 horizontal: 0,
                 vertical: 1,
@@ -582,28 +626,29 @@ fn render_servers(
 fn render_command(frame: &mut Frame<'_>, area: Rect, state: &ConsoleState) {
     let focused = state.mode == InputMode::Command;
     let title = if focused {
-        " Command · Enter run · Tab complete · Esc cancel "
+        " ▸ Command · Enter run · Tab complete · Esc cancel "
     } else {
         " Command "
+    };
+    let border_style = if focused {
+        Style::default().fg(Color::Yellow)
+    } else {
+        Style::default()
+            .fg(Color::DarkGray)
+            .add_modifier(Modifier::DIM)
+    };
+    let title_style = if focused {
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(Color::DarkGray)
     };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if focused {
-            Color::Yellow
-        } else {
-            Color::DarkGray
-        }))
-        .title(Span::styled(
-            title,
-            Style::default()
-                .fg(if focused {
-                    Color::Yellow
-                } else {
-                    Color::DarkGray
-                })
-                .add_modifier(Modifier::BOLD),
-        ));
+        .border_style(border_style)
+        .title(Span::styled(title, title_style));
 
     let inner = block.inner(area);
     frame.render_widget(block, area);

@@ -704,7 +704,7 @@ mod tests {
 
         let mut state = ConsoleState::default();
         state.handle_key(key(KeyCode::Tab), &snap);
-        state.handle_key(key(KeyCode::Down), &snap);
+        assert_eq!(state.server_cursor.as_deref(), Some("lobby-1"));
         state.handle_key(key(KeyCode::Enter), &snap);
 
         assert_eq!(state.server_filter.as_deref(), Some("lobby-1"));
@@ -718,5 +718,81 @@ mod tests {
 
         state.handle_key(key(KeyCode::Esc), &snap);
         assert!(state.server_filter.is_none());
+    }
+
+    #[test]
+    fn active_pane_focus_uses_accent_border_and_dimmed_inactive_borders() {
+        use ratatui::style::{Color, Modifier};
+
+        let dash = Dashboard::new("0.0.0.0:8080".into(), "127.0.0.1:50051".into());
+        dash.server_connected("lobby-1");
+        let snap = dash.snapshot();
+
+        let backend = TestBackend::new(100, 28);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut state = ConsoleState::default();
+        let mut areas = state::UiAreas::default();
+
+        let title_row = |buf: &ratatui::buffer::Buffer, rect: ratatui::layout::Rect| -> String {
+            (rect.x..rect.x + rect.width)
+                .map(|x| buf[(x, rect.y)].symbol())
+                .collect()
+        };
+
+        // Initially Activity is focused.
+        terminal
+            .draw(|frame| {
+                areas = ui::render(frame, &snap, &mut state);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let act_corner = &buf[(areas.activity.x, areas.activity.y)];
+        let srv_corner = &buf[(areas.servers.x, areas.servers.y)];
+        let cmd_corner = &buf[(areas.command.x, areas.command.y)];
+        assert_eq!(act_corner.symbol(), "╭");
+        assert_eq!(srv_corner.symbol(), "╭");
+        assert_eq!(cmd_corner.symbol(), "╭");
+        assert_eq!(act_corner.fg, Color::Blue);
+        assert!(!act_corner.modifier.contains(Modifier::DIM));
+        assert!(title_row(buf, areas.activity).contains("▸"));
+        assert_eq!(srv_corner.fg, Color::DarkGray);
+        assert!(srv_corner.modifier.contains(Modifier::DIM));
+
+        // Tab focuses Servers.
+        state.handle_key(key(KeyCode::Tab), &snap);
+        terminal
+            .draw(|frame| {
+                areas = ui::render(frame, &snap, &mut state);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let act_corner = &buf[(areas.activity.x, areas.activity.y)];
+        let srv_corner = &buf[(areas.servers.x, areas.servers.y)];
+        assert_eq!(srv_corner.symbol(), "╭");
+        assert_eq!(srv_corner.fg, Color::Blue);
+        assert!(!srv_corner.modifier.contains(Modifier::DIM));
+        assert!(title_row(buf, areas.servers).contains("▸"));
+        assert_eq!(act_corner.fg, Color::DarkGray);
+        assert!(act_corner.modifier.contains(Modifier::DIM));
+
+        // ':' focuses Command.
+        state.handle_key(key(KeyCode::Char(':')), &snap);
+        terminal
+            .draw(|frame| {
+                areas = ui::render(frame, &snap, &mut state);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let act_corner = &buf[(areas.activity.x, areas.activity.y)];
+        let srv_corner = &buf[(areas.servers.x, areas.servers.y)];
+        let cmd_corner = &buf[(areas.command.x, areas.command.y)];
+        assert_eq!(cmd_corner.symbol(), "╭");
+        assert_eq!(cmd_corner.fg, Color::Yellow);
+        assert!(!cmd_corner.modifier.contains(Modifier::DIM));
+        assert!(title_row(buf, areas.command).contains("▸"));
+        assert_eq!(act_corner.fg, Color::DarkGray);
+        assert!(act_corner.modifier.contains(Modifier::DIM));
+        assert_eq!(srv_corner.fg, Color::DarkGray);
+        assert!(srv_corner.modifier.contains(Modifier::DIM));
     }
 }

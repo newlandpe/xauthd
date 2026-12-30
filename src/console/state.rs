@@ -606,6 +606,22 @@ impl ConsoleState {
                     ActivePane::Activity => ActivePane::Servers,
                     ActivePane::Servers => ActivePane::Activity,
                 };
+                match self.pane {
+                    ActivePane::Servers => {
+                        if self.server_cursor.is_none() {
+                            if let Some(first) = snapshot.connected_servers.first().cloned() {
+                                self.server_anchor = Some(first.clone());
+                                self.server_cursor = Some(first);
+                                self.server_list_state.select(Some(0));
+                            }
+                        }
+                    }
+                    ActivePane::Activity => {
+                        self.server_anchor = None;
+                        self.server_cursor = None;
+                        self.server_list_state.select(None);
+                    }
+                }
                 Action::None
             }
             KeyCode::Up => {
