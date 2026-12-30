@@ -4,7 +4,6 @@
 
 [![Rust CI](https://github.com/newlandpe/xauthd/actions/workflows/rust.yml/badge.svg)](https://github.com/newlandpe/xauthd/actions/workflows/rust.yml)
 [![Test Coverage](https://img.shields.io/codecov/c/github/newlandpe/xauthd?label=Test%20Coverage&logo=codecov)](https://app.codecov.io/gh/newlandpe/xauthd)
-[![License: CSSM Unlimited License v2.0](https://img.shields.io/badge/License-CSSM%20Unlimited%20License%20v2.0-blue.svg?logo=opensourceinitiative)](LICENSE)
 
 A centralized authentication microservice for Minecraft servers, written in Rust. `xauthd` uses a lightweight NDJSON-RPC TCP/TLS protocol for fast and secure communication with game servers, and JWT for stateless auth flow tracking.
 
