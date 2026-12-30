@@ -12,8 +12,6 @@ use ratatui::widgets::{
 };
 use ratatui::Frame;
 
-const SELECTED_BG: Color = Color::Indexed(237);
-
 pub fn compute_areas(area: Rect) -> UiAreas {
     let header_height = if area.width < 78 { 4 } else { 3 };
     let rows = Layout::vertical([
@@ -203,13 +201,14 @@ fn render_filter_bar(
 
         let style = if state.filter == filter {
             Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
-                .add_modifier(Modifier::BOLD)
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::REVERSED | Modifier::BOLD)
         } else if filter == ActivityFilter::Errors && count > 0 {
             Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+        } else if count > 0 {
+            Style::default().fg(Color::Reset)
         } else {
-            Style::default().fg(Color::Gray)
+            Style::default().fg(Color::DarkGray)
         };
         frame.render_widget(Paragraph::new(Span::styled(text, style)), rect);
         x = x.saturating_add(width + 1);
@@ -282,7 +281,7 @@ fn render_activity(
                 .fg(if state.pane == ActivePane::Activity {
                     Color::Cyan
                 } else {
-                    Color::Gray
+                    Color::DarkGray
                 })
                 .add_modifier(Modifier::BOLD),
         ));
@@ -311,7 +310,7 @@ fn render_activity(
             let line = format_event_line(event, is_cursor, is_selected);
             let item = ListItem::new(line);
             if is_selected {
-                item.style(Style::default().bg(SELECTED_BG))
+                item.style(selected_row_style(event.severity))
             } else {
                 item
             }
@@ -338,76 +337,114 @@ fn render_activity(
     }
 }
 
+fn selected_row_style(severity: ActivitySeverity) -> Style {
+    match severity {
+        ActivitySeverity::Error => Style::default()
+            .fg(Color::Red)
+            .add_modifier(Modifier::REVERSED),
+        ActivitySeverity::Warn => Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::REVERSED),
+        ActivitySeverity::Ok | ActivitySeverity::Info => {
+            Style::default().add_modifier(Modifier::REVERSED)
+        }
+    }
+}
+
+fn split_log_target(message: &str) -> Option<(&str, &str)> {
+    let (prefix, body) = message.split_once(": ")?;
+    if !prefix.is_empty()
+        && prefix
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b':')
+    {
+        Some((prefix, body))
+    } else {
+        None
+    }
+}
+
 fn format_event_line(event: &Activity, is_cursor: bool, is_selected: bool) -> Line<'static> {
-    let source_color = if is_selected {
-        match event.source {
-            ActivitySource::Http => Color::LightCyan,
-            ActivitySource::Rpc => Color::LightBlue,
-            ActivitySource::Server => Color::LightMagenta,
-            ActivitySource::Log => match event.severity {
-                ActivitySeverity::Error => Color::LightRed,
-                ActivitySeverity::Warn => Color::LightYellow,
-                _ => Color::Gray,
-            },
-            ActivitySource::Cmd => Color::LightGreen,
-        }
-    } else {
-        match event.source {
-            ActivitySource::Http => Color::Cyan,
-            ActivitySource::Rpc => Color::LightBlue,
-            ActivitySource::Server => Color::Magenta,
-            ActivitySource::Log => match event.severity {
-                ActivitySeverity::Error => Color::Red,
-                ActivitySeverity::Warn => Color::Yellow,
-                _ => Color::Gray,
-            },
-            ActivitySource::Cmd => Color::Green,
-        }
-    };
-    let msg_color = if is_selected {
-        match event.severity {
-            ActivitySeverity::Ok | ActivitySeverity::Info => Color::White,
-            ActivitySeverity::Warn => Color::LightYellow,
-            ActivitySeverity::Error => Color::LightRed,
-        }
-    } else {
-        match event.severity {
-            ActivitySeverity::Ok => Color::Reset,
-            ActivitySeverity::Info => Color::Gray,
-            ActivitySeverity::Warn => Color::Yellow,
+    let cursor = if is_cursor { "▸" } else { " " };
+    let time = format!("{} ", format_duration(event.elapsed));
+    let badge = format!("{} ", event.source.badge());
+
+    if is_selected {
+        return Line::from(vec![
+            Span::styled(cursor, Style::default().add_modifier(Modifier::BOLD)),
+            Span::raw(time),
+            Span::styled(badge, Style::default().add_modifier(Modifier::BOLD)),
+            Span::raw(event.message.clone()),
+        ]);
+    }
+
+    let source_color = match event.source {
+        ActivitySource::Http => Color::Cyan,
+        ActivitySource::Rpc => Color::Blue,
+        ActivitySource::Server => Color::Magenta,
+        ActivitySource::Log => match event.severity {
             ActivitySeverity::Error => Color::Red,
-        }
-    };
-    let cursor_color = if is_selected {
-        Color::LightCyan
-    } else {
-        Color::Cyan
-    };
-    let time_color = if is_selected {
-        Color::Gray
-    } else {
-        Color::DarkGray
+            ActivitySeverity::Warn => Color::Yellow,
+            _ => Color::DarkGray,
+        },
+        ActivitySource::Cmd => Color::Green,
     };
 
-    Line::from(vec![
+    let mut spans = vec![
         Span::styled(
-            if is_cursor { "▸" } else { " " },
+            cursor,
             Style::default()
-                .fg(cursor_color)
+                .fg(Color::Cyan)
                 .add_modifier(Modifier::BOLD),
         ),
+        Span::styled(time, Style::default().fg(Color::DarkGray)),
         Span::styled(
-            format!("{} ", format_duration(event.elapsed)),
-            Style::default().fg(time_color),
-        ),
-        Span::styled(
-            format!("{} ", event.source.badge()),
+            badge,
             Style::default()
                 .fg(source_color)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(event.message.clone(), Style::default().fg(msg_color)),
-    ])
+    ];
+
+    match event.severity {
+        ActivitySeverity::Error => {
+            spans.push(Span::styled(
+                event.message.clone(),
+                Style::default().fg(Color::Red),
+            ));
+        }
+        ActivitySeverity::Warn => {
+            spans.push(Span::styled(
+                event.message.clone(),
+                Style::default().fg(Color::Yellow),
+            ));
+        }
+        ActivitySeverity::Info if event.source == ActivitySource::Log => {
+            if let Some((target, body)) = split_log_target(&event.message) {
+                spans.push(Span::styled(
+                    format!("{target}: "),
+                    Style::default().fg(Color::DarkGray),
+                ));
+                spans.push(Span::styled(
+                    body.to_owned(),
+                    Style::default().fg(Color::Reset),
+                ));
+            } else {
+                spans.push(Span::styled(
+                    event.message.clone(),
+                    Style::default().fg(Color::Reset),
+                ));
+            }
+        }
+        ActivitySeverity::Ok | ActivitySeverity::Info => {
+            spans.push(Span::styled(
+                event.message.clone(),
+                Style::default().fg(Color::Reset),
+            ));
+        }
+    }
+
+    Line::from(spans)
 }
 
 fn render_servers(
@@ -432,7 +469,7 @@ fn render_servers(
                 .fg(if state.pane == ActivePane::Servers {
                     Color::Cyan
                 } else {
-                    Color::Gray
+                    Color::DarkGray
                 })
                 .add_modifier(Modifier::BOLD),
         ));
@@ -454,36 +491,20 @@ fn render_servers(
             let is_cursor = state.server_cursor.as_deref() == Some(server.as_str());
             let is_selected =
                 selected_range.is_some_and(|(start, end)| (start..=end).contains(&index));
-            let item = ListItem::new(Line::from(vec![
-                Span::styled(
-                    if is_cursor { "▸" } else { " " },
-                    Style::default().fg(if is_selected {
-                        Color::LightCyan
-                    } else {
-                        Color::Cyan
-                    }),
-                ),
-                Span::styled(
-                    "● ",
-                    Style::default().fg(if is_selected {
-                        Color::LightGreen
-                    } else {
-                        Color::Green
-                    }),
-                ),
-                Span::styled(
-                    server.clone(),
-                    Style::default().fg(if is_selected {
-                        Color::White
-                    } else {
-                        Color::Reset
-                    }),
-                ),
-            ]));
+            let cursor = if is_cursor { "▸" } else { " " };
             if is_selected {
-                item.style(Style::default().bg(SELECTED_BG))
+                ListItem::new(Line::from(vec![
+                    Span::styled(cursor, Style::default().add_modifier(Modifier::BOLD)),
+                    Span::styled("● ", Style::default().add_modifier(Modifier::BOLD)),
+                    Span::raw(server.clone()),
+                ]))
+                .style(Style::default().add_modifier(Modifier::REVERSED))
             } else {
-                item
+                ListItem::new(Line::from(vec![
+                    Span::styled(cursor, Style::default().fg(Color::Cyan)),
+                    Span::styled("● ", Style::default().fg(Color::Green)),
+                    Span::styled(server.clone(), Style::default().fg(Color::Reset)),
+                ]))
             }
         })
         .collect();
@@ -526,7 +547,11 @@ fn render_command(frame: &mut Frame<'_>, area: Rect, state: &ConsoleState) {
         .title(Span::styled(
             title,
             Style::default()
-                .fg(if focused { Color::Yellow } else { Color::Gray })
+                .fg(if focused {
+                    Color::Yellow
+                } else {
+                    Color::DarkGray
+                })
                 .add_modifier(Modifier::BOLD),
         ));
 

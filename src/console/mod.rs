@@ -587,14 +587,16 @@ mod tests {
     }
 
     #[test]
-    fn selected_activity_row_keeps_distinct_timestamp_contrast() {
-        use ratatui::style::Color;
+    fn activity_and_filter_colors_are_theme_agnostic() {
+        use ratatui::style::{Color, Modifier};
 
         let dash = Dashboard::new("0.0.0.0:8080".into(), "127.0.0.1:50051".into());
-        dash.record_log(LogLevel::Info, "Migrations applied".into());
+        dash.record_log(LogLevel::Info, "xauth_core: Migrations applied".into());
+        dash.record_log(LogLevel::Info, "xauth_core: Server ready".into());
         let snap = dash.snapshot();
 
         let mut state = ConsoleState::default();
+        // Select the top row ("Server ready"), leaving the second row ("Migrations applied") unselected.
         state.handle_key(key(KeyCode::Down), &snap);
 
         let backend = TestBackend::new(90, 24);
@@ -606,17 +608,48 @@ mod tests {
             })
             .unwrap();
 
-        let row_y = areas.activity.y + 1;
         let buf = terminal.backend().buffer();
-        let mut found_selected = false;
-        for x in (areas.activity.x + 1)..(areas.activity.x + areas.activity.width - 1) {
-            let cell = &buf[(x, row_y)];
-            assert_eq!(cell.bg, Color::Indexed(237));
-            if !cell.symbol().trim().is_empty() {
-                assert_ne!(cell.fg, cell.bg, "Unreadable cell at ({x}, {row_y})");
-                found_selected = true;
-            }
+
+        // Active filter pill uses Cyan + REVERSED (never hardcoded Black).
+        let (_, all_pill) = areas.filter_pills[0];
+        for x in all_pill.x..(all_pill.x + all_pill.width) {
+            let cell = &buf[(x, all_pill.y)];
+            assert_eq!(cell.fg, Color::Cyan);
+            assert!(cell.modifier.contains(Modifier::REVERSED));
         }
-        assert!(found_selected);
+
+        // Selected row uses uniform REVERSED styling with no hardcoded indexed/DarkGray bg.
+        let selected_y = areas.activity.y + 1;
+        let first_fg = buf[(areas.activity.x + 1, selected_y)].fg;
+        let first_bg = buf[(areas.activity.x + 1, selected_y)].bg;
+        for x in (areas.activity.x + 1)..(areas.activity.x + areas.activity.width - 1) {
+            let cell = &buf[(x, selected_y)];
+            assert!(cell.modifier.contains(Modifier::REVERSED));
+            assert_eq!(cell.fg, first_fg);
+            assert_eq!(cell.bg, first_bg);
+            assert_ne!(cell.bg, Color::DarkGray);
+            assert!(!matches!(cell.bg, Color::Indexed(_)));
+        }
+
+        // Unselected Log/Info row uses DarkGray for timestamp/badge/target and Reset for message body.
+        let unselected_y = areas.activity.y + 2;
+        let line_cells: Vec<_> = ((areas.activity.x + 1)
+            ..(areas.activity.x + areas.activity.width - 1))
+            .map(|x| &buf[(x, unselected_y)])
+            .collect();
+        let line_text: String = line_cells.iter().map(|c| c.symbol()).collect();
+        let time_pos = line_text.find("00:00:").unwrap();
+        let badge_pos = line_text.find("LOG").unwrap();
+        let target_pos = line_text.find("xauth_core:").unwrap();
+        let body_pos = line_text.find("Migrations").unwrap();
+
+        assert_eq!(line_cells[time_pos].fg, Color::DarkGray);
+        assert_eq!(line_cells[badge_pos].fg, Color::DarkGray);
+        assert_eq!(line_cells[target_pos].fg, Color::DarkGray);
+        assert_eq!(line_cells[body_pos].fg, Color::Reset);
+        for cell in line_cells {
+            assert_ne!(cell.fg, Color::Gray);
+            assert_ne!(cell.fg, Color::White);
+        }
     }
 }
