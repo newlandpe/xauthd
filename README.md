@@ -20,13 +20,10 @@ A centralized authentication microservice for Minecraft servers, written in Rust
 
 ### 1. Configuration
 
-Create the XDG configuration directory and copy the template there:
+Create a configuration file from the template:
 ```bash
-mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/xauthd"
-cp xauthd.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/xauthd/xauthd.toml"
+cp xauthd.example.toml xauthd.toml
 ```
-
-`xauthd` loads its configuration from `$XDG_CONFIG_HOME/xauthd/xauthd.toml`. If `XDG_CONFIG_HOME` is not set, it uses `$HOME/.config/xauthd/xauthd.toml`. Relative paths in the configuration are resolved from the configuration file's directory.
 
 Configure your database connection, password hashing algorithm, and `[auth_flow]` chains.
 
@@ -180,6 +177,8 @@ issuer_url = "http://localhost:8080"
 | `templates_dir` | Path to the directory containing HTML templates (MiniJinja syntax). |
 | `public_dir` | Path to the directory for static assets (CSS, JS, images). Files are served under the `/static/` URL prefix. Leave empty to disable. |
 | `issuer_url` | Public base URL advertised by `/.well-known/openid-configuration` (default: `http://localhost:8080`). |
+
+`xauthd.toml` is loaded from the current directory when present. Otherwise, xauthd searches the executable's directory and its parent directories. Relative paths for the SQLite database, RSA key, templates, and public assets are resolved from the directory containing `xauthd.toml`.
 
 The daemon will **panic on startup** if `templates_dir` does not exist. Create it before running:
 ```bash
