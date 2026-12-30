@@ -6,9 +6,17 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tracing::info;
+use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::EnvFilter;
 use xauth_core::cli::{Cli, Commands};
 use xauth_core::migrator::Migrator;
 use xauth_core::transport::rpc::XAuthCoreService;
+
+fn log_filter() -> EnvFilter {
+    EnvFilter::builder()
+        .with_default_directive(LevelFilter::INFO.into())
+        .from_env_lossy()
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
@@ -46,13 +54,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let dashboard =
             xauth_core::console::Dashboard::new("starting...".to_owned(), "starting...".to_owned());
         tracing_subscriber::fmt()
+            .with_env_filter(log_filter())
             .with_ansi(false)
             .without_time()
             .with_writer(dashboard.log_writer())
             .init();
         Some(dashboard)
     } else {
-        tracing_subscriber::fmt::init();
+        tracing_subscriber::fmt()
+            .with_env_filter(log_filter())
+            .init();
         None
     };
 
