@@ -203,18 +203,38 @@ impl Drop for MouseCaptureGuard {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Panel {
-    Services,
-    Activity,
-    Backends,
-    RecentActivity,
-    ConnectedServers,
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum ActivityFilter {
+    #[default]
+    All,
+    Http,
+    Rpc,
+    Server,
+}
+
+impl ActivityFilter {
+    fn includes(self, event: &Activity) -> bool {
+        match self {
+            Self::All => true,
+            Self::Http => event.source == "HTTP",
+            Self::Rpc => event.source == "RPC",
+            Self::Server => event.source == "SERVER",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "all activity",
+            Self::Http => "HTTP",
+            Self::Rpc => "RPC",
+            Self::Server => "server events",
+        }
+    }
 }
 
 #[derive(Default)]
 struct Selection {
-    panel: Option<Panel>,
+    filter: ActivityFilter,
     activity_row: Option<usize>,
     server_row: Option<usize>,
 }
@@ -273,19 +293,27 @@ fn handle_click(
     selection.server_row = None;
 
     if contains(areas.services, x, y) {
-        selection.panel = Some(Panel::Services);
+        selection.filter = ActivityFilter::All;
     } else if contains(areas.activity, x, y) {
-        selection.panel = Some(Panel::Activity);
+        let first_line = areas.activity.y.saturating_add(1);
+        selection.filter = match y.saturating_sub(first_line) {
+            0 => ActivityFilter::Http,
+            1 => ActivityFilter::Rpc,
+            _ => ActivityFilter::All,
+        };
     } else if contains(areas.backends, x, y) {
-        selection.panel = Some(Panel::Backends);
+        selection.filter = ActivityFilter::Server;
     } else if contains(areas.recent_activity, x, y) {
-        selection.panel = Some(Panel::RecentActivity);
         let row = y.saturating_sub(areas.recent_activity.y.saturating_add(1)) as usize;
-        if y > areas.recent_activity.y && row < snapshot.events.len() {
+        let event_count = snapshot
+            .events
+            .iter()
+            .filter(|event| selection.filter.includes(event))
+            .count();
+        if y > areas.recent_activity.y && row < event_count {
             selection.activity_row = Some(row);
         }
     } else if contains(areas.connected_servers, x, y) {
-        selection.panel = Some(Panel::ConnectedServers);
         let row = y.saturating_sub(areas.connected_servers.y.saturating_add(1)) as usize;
         if y > areas.connected_servers.y && row < snapshot.connected_servers.len() {
             selection.server_row = Some(row);
@@ -298,20 +326,6 @@ fn contains(area: Rect, x: u16, y: u16) -> bool {
         && x < area.x.saturating_add(area.width)
         && y >= area.y
         && y < area.y.saturating_add(area.height)
-}
-
-fn panel_block(title: &'static str, selected: bool) -> Block<'static> {
-    let border_style = if selected {
-        Style::default()
-            .fg(Color::Cyan)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default()
-    };
-    Block::default()
-        .borders(Borders::ALL)
-        .title(title)
-        .border_style(border_style)
 }
 
 fn render(frame: &mut Frame<'_>, snapshot: &Snapshot, selection: &Selection) {
@@ -350,10 +364,7 @@ fn render(frame: &mut Frame<'_>, snapshot: &Snapshot, selection: &Selection) {
         Line::from(format!("Web          {}", snapshot.web_address)),
         Line::from(format!("NDJSON-RPC   {}", snapshot.rpc_address)),
     ])
-    .block(panel_block(
-        " Services ",
-        selection.panel == Some(Panel::Services),
-    ))
+    .block(Block::default().borders(Borders::ALL).title(" Services "))
     .wrap(Wrap { trim: true });
     frame.render_widget(status, panels[0]);
 
@@ -368,10 +379,7 @@ fn render(frame: &mut Frame<'_>, snapshot: &Snapshot, selection: &Selection) {
         )),
         Line::from("Database connected"),
     ])
-    .block(panel_block(
-        " Activity ",
-        selection.panel == Some(Panel::Activity),
-    ))
+    .block(Block::default().borders(Borders::ALL).title(" Activity "))
     .wrap(Wrap { trim: true });
     frame.render_widget(traffic, panels[1]);
 
@@ -379,16 +387,14 @@ fn render(frame: &mut Frame<'_>, snapshot: &Snapshot, selection: &Selection) {
         Line::from(format!("Connected: {}", snapshot.connected_servers.len())),
         Line::from("Live server links"),
     ])
-    .block(panel_block(
-        " Backends ",
-        selection.panel == Some(Panel::Backends),
-    ))
+    .block(Block::default().borders(Borders::ALL).title(" Backends "))
     .wrap(Wrap { trim: true });
     frame.render_widget(servers, panels[2]);
 
     let events: Vec<ListItem> = snapshot
         .events
         .iter()
+        .filter(|event| selection.filter.includes(event))
         .rev()
         .enumerate()
         .map(|(index, event)| {
@@ -411,17 +417,18 @@ fn render(frame: &mut Frame<'_>, snapshot: &Snapshot, selection: &Selection) {
                 Span::styled(event.message.clone(), Style::default().fg(color)),
             ]));
             if selection.activity_row == Some(index) {
-                item.style(Style::default().bg(Color::Blue))
+                item.style(Style::default().add_modifier(Modifier::REVERSED))
             } else {
                 item
             }
         })
         .collect();
     frame.render_widget(
-        List::new(events).block(panel_block(
-            " Recent activity ",
-            selection.panel == Some(Panel::RecentActivity),
-        )),
+        List::new(events).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" Recent activity "),
+        ),
         areas.recent_activity,
     );
 
@@ -435,22 +442,46 @@ fn render(frame: &mut Frame<'_>, snapshot: &Snapshot, selection: &Selection) {
                 Span::raw(server.clone()),
             ]));
             if selection.server_row == Some(index) {
-                item.style(Style::default().bg(Color::Blue))
+                item.style(Style::default().add_modifier(Modifier::REVERSED))
             } else {
                 item
             }
         })
         .collect();
     frame.render_widget(
-        List::new(server_items).block(panel_block(
-            " Connected servers ",
-            selection.panel == Some(Panel::ConnectedServers),
-        )),
+        List::new(server_items).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" Connected servers "),
+        ),
         areas.connected_servers,
     );
 
+    let selected_text = if let Some(index) = selection.activity_row {
+        snapshot
+            .events
+            .iter()
+            .filter(|event| selection.filter.includes(event))
+            .rev()
+            .nth(index)
+            .map(|event| format!(" · {}", event.message))
+            .unwrap_or_default()
+    } else if let Some(index) = selection.server_row {
+        snapshot
+            .connected_servers
+            .get(index)
+            .map(|server| format!(" · {server}"))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
     frame.render_widget(
-        Paragraph::new(" q / Esc / Ctrl-C: quit ").style(Style::default().fg(Color::DarkGray)),
+        Paragraph::new(format!(
+            " {}{} · q / Esc / Ctrl-C: quit ",
+            selection.filter.label(),
+            selected_text
+        ))
+        .style(Style::default().fg(Color::DarkGray)),
         areas.footer,
     );
 }
