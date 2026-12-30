@@ -84,7 +84,12 @@ fn render_header(
 ) {
     let mut right_title = Vec::new();
     if state.mouse_capture {
-        right_title.push(Span::styled(" [Mouse] ", Style::default().fg(Color::Cyan)));
+        right_title.push(Span::styled(
+            " [Mouse] ",
+            Style::default()
+                .fg(Color::Cyan)
+                .remove_modifier(Modifier::DIM),
+        ));
     }
     if state.paused {
         let queued = live
@@ -97,14 +102,16 @@ fn render_header(
             ),
             Style::default()
                 .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
+                .add_modifier(Modifier::BOLD)
+                .remove_modifier(Modifier::DIM),
         ));
     } else {
         right_title.push(Span::styled(
             format!(" ● RUNNING  {} ", format_duration(snapshot.elapsed)),
             Style::default()
                 .fg(Color::Green)
-                .add_modifier(Modifier::BOLD),
+                .add_modifier(Modifier::BOLD)
+                .remove_modifier(Modifier::DIM),
         ));
     }
 
@@ -121,11 +128,14 @@ fn render_header(
                 " xauthd",
                 Style::default()
                     .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
+                    .add_modifier(Modifier::BOLD)
+                    .remove_modifier(Modifier::DIM),
             ),
             Span::styled(
                 " · Authentication Core ",
-                Style::default().fg(Color::DarkGray),
+                Style::default()
+                    .fg(Color::DarkGray)
+                    .remove_modifier(Modifier::DIM),
             ),
         ]))
         .title_top(Line::from(right_title).right_aligned());
