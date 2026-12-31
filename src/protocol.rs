@@ -272,6 +272,7 @@ pub struct ManageAccountRequest {
     pub action: String,
     pub session_token: String,
     pub ip_address: String,
+    pub session_id: i64,
     pub current_password: String,
     pub new_password: String,
     pub totp_code: String,
@@ -288,4 +289,16 @@ pub struct ManageAccountResponse {
     pub totp_secret: String,
     pub otpauth_uri: String,
     pub sessions_ended: u64,
+    pub sessions: Vec<AccountSessionInfo>,
+    pub revoked_session_token_sha256: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AccountSessionInfo {
+    pub id: i64,
+    pub ip_address: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub is_current: bool,
 }
