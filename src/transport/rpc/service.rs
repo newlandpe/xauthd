@@ -385,18 +385,25 @@ impl XAuthCoreService {
         .map_err(ServiceError::internal)?;
 
         if response.success && response.sessions_ended > 0 {
-            use sha2::Digest;
+            let payload = if !response.revoked_session_token_sha256.is_empty() {
+                serde_json::json!({
+                    "action": "account_session_revoked",
+                    "only_session_token_sha256": response.revoked_session_token_sha256,
+                })
+            } else {
+                use sha2::Digest;
 
-            let digest = sha2::Sha256::digest(current_session_token.as_bytes());
-            let mut session_hash = String::with_capacity(digest.len() * 2);
-            for byte in digest {
-                session_hash.push(char::from(b"0123456789abcdef"[(byte >> 4) as usize]));
-                session_hash.push(char::from(b"0123456789abcdef"[(byte & 0x0f) as usize]));
+                let digest = sha2::Sha256::digest(current_session_token.as_bytes());
+                let mut session_hash = String::with_capacity(digest.len() * 2);
+                for byte in digest {
+                    session_hash.push(char::from(b"0123456789abcdef"[(byte >> 4) as usize]));
+                    session_hash.push(char::from(b"0123456789abcdef"[(byte & 0x0f) as usize]));
+                }
+                serde_json::json!({
+                    "action": "account_session_revoked",
+                    "exclude_session_token_sha256": session_hash,
+                })
             }
-            let payload = serde_json::json!({
-                "action": "account_session_revoked",
-                "exclude_session_token_sha256": session_hash,
-            })
             .to_string();
             let command = CoreCommand {
                 r#type: CommandType::RequireReauth as i32,
