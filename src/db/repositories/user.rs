@@ -209,6 +209,22 @@ impl UserRepository {
         Ok(deleted.rows_affected)
     }
 
+    pub async fn update_password_preserving_sessions(
+        &self,
+        user_id: i64,
+        new_hash: &str,
+    ) -> Result<(), DbErr> {
+        let update = ActiveModel {
+            id: Set(user_id),
+            password_hash: Set(new_hash.to_owned()),
+            failed_attempts: Set(0),
+            must_change_password: Set(false),
+            ..Default::default()
+        };
+        update.update(&self.db).await?;
+        Ok(())
+    }
+
     pub async fn delete_other_sessions(
         &self,
         user_id: i64,
