@@ -241,7 +241,7 @@ impl AccountService {
     }
 
     fn verify_totp(secret_base32: &str, code: &str) -> bool {
-        let Ok(secret) = totp_rs::Secret::try_from_base32(secret_base32.to_owned()) else {
+        let Ok(secret) = totp_rs::Secret::try_from_base32(secret_base32) else {
             return false;
         };
         let Ok(totp) = totp_rs::Builder::new()
