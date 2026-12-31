@@ -1,6 +1,6 @@
 use crate::config::Settings;
 use crate::db::UserRepository;
-use crate::protocol::{ManageAccountRequest, ManageAccountResponse};
+use crate::protocol::{AccountSessionInfo, ManageAccountRequest, ManageAccountResponse};
 use crate::services::session::SessionService;
 use std::sync::Arc;
 
@@ -52,6 +52,29 @@ impl AccountService {
 
         match request.action.as_str() {
             "status" => {
+                response.success = true;
+                response.code = "ok".into();
+            }
+            "list_sessions" => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                response.sessions = self
+                    .repo
+                    .sessions()
+                    .list_active_for_user(user.id, now)
+                    .await
+                    .map_err(|_| "Database error".to_owned())?
+                    .into_iter()
+                    .map(|session| AccountSessionInfo {
+                        id: session.id,
+                        ip_address: session.ip_address,
+                        created_at: session.created_at,
+                        expires_at: session.expires_at,
+                        is_current: session.session_token == request.session_token,
+                    })
+                    .collect();
                 response.success = true;
                 response.code = "ok".into();
             }
@@ -178,6 +201,51 @@ impl AccountService {
                 response.success = true;
                 response.code = "ok".into();
             }
+            "end_session" => {
+                let Some(target) = self
+                    .repo
+                    .sessions()
+                    .get_for_user(user.id, request.session_id)
+                    .await
+                    .map_err(|_| "Database error".to_owned())?
+                else {
+                    response.code = "session_not_found".into();
+                    return Ok(response);
+                };
+                if target.session_token == request.session_token {
+                    response.code = "current_session".into();
+                    return Ok(response);
+                }
+                if let Some(code) = self
+                    .verify_current_password(&user, &request.current_password)
+                    .await?
+                {
+                    response.code = code.into();
+                    return Ok(response);
+                }
+                if has_2fa && !self.verify_totp_for_user(&user, &request.totp_code).await? {
+                    response.code = "invalid_totp".into();
+                    return Ok(response);
+                }
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let deleted = self
+                    .repo
+                    .sessions()
+                    .delete_for_user_except_current(user.id, target.id, &request.session_token, now)
+                    .await
+                    .map_err(|_| "Database error".to_owned())?;
+                if !deleted {
+                    response.code = "session_not_found".into();
+                    return Ok(response);
+                }
+                response.sessions_ended = 1;
+                response.revoked_session_token_sha256 = sha256_hex(&target.session_token);
+                response.success = true;
+                response.code = "ok".into();
+            }
             _ => response.code = "invalid_action".into(),
         }
 
@@ -256,4 +324,16 @@ impl AccountService {
         };
         totp.check_current(code.trim()).is_some()
     }
+}
+
+fn sha256_hex(value: &str) -> String {
+    use sha2::Digest;
+
+    let digest = sha2::Sha256::digest(value.as_bytes());
+    let mut encoded = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        encoded.push(char::from(b"0123456789abcdef"[(byte >> 4) as usize]));
+        encoded.push(char::from(b"0123456789abcdef"[(byte & 0x0f) as usize]));
+    }
+    encoded
 }
