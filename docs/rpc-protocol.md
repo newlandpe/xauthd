@@ -52,6 +52,7 @@ Default listen address: `0.0.0.0:50052` (`network.rpc_address` in `xauthd.toml`)
 | `EndSession` | `username`, `session_token` | `success` |
 | `GetPlayerInfo` | `target_username`, `requestor_id` | `exists`, `username`, `is_banned`, `has_2fa`, `last_ip`, `last_login`, `failed_attempts` |
 | `ForcePasswordChange` | `target_username`, `immediate_kick` | `success` |
+| `ManageAccount` | `action`, `session_token`, `ip_address`, `session_id`, `current_password`, `new_password`, `totp_code`, `totp_secret`, `end_other_sessions` (optional; defaults to `true`) | `success`, `code`, `username`, `has_2fa`, `totp_secret`, `otpauth_uri`, `sessions_ended`, `sessions`, `revoked_session_token_sha256` |
 | `GenerateOAuthToken` | `client_id`, `client_secret`, `code`, `redirect_uri` | `success`, `access_token`, `refresh_token`, `expires_in`, `error` |
 | `RevokeOAuthToken` | `token`, `client_id` | `success` |
 
