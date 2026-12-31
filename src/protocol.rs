@@ -277,6 +277,7 @@ pub struct ManageAccountRequest {
     pub new_password: String,
     pub totp_code: String,
     pub totp_secret: String,
+    pub end_other_sessions: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
