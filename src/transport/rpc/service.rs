@@ -2,9 +2,9 @@ use crate::db::UserRepository;
 use crate::protocol::{
     AuthErrorCode, AuthStepRequest, AuthStepResponse, BindProxySessionRequest, ClientMap,
     CommandType, CoreCommand, EndSessionRequest, EndSessionResponse, ForcePasswordChangeRequest,
-    ForcePasswordChangeResponse, OAuthRevokeRequest, OAuthRevokeResponse, OAuthTokenRequest,
-    OAuthTokenResponse, PendingScopeMap, PlayerInfoRequest, PlayerInfoResponse,
-    ProxySessionRequest, ServiceError, SessionRequest, SessionResponse,
+    ForcePasswordChangeResponse, ManageAccountRequest, ManageAccountResponse, OAuthRevokeRequest,
+    OAuthRevokeResponse, OAuthTokenRequest, OAuthTokenResponse, PendingScopeMap, PlayerInfoRequest,
+    PlayerInfoResponse, ProxySessionRequest, ServiceError, SessionRequest, SessionResponse,
 };
 use sea_orm::DatabaseConnection;
 use std::collections::HashMap;
@@ -369,5 +369,43 @@ impl XAuthCoreService {
             Ok(false) => Ok(ForcePasswordChangeResponse { success: false }),
             Err(e) => Err(ServiceError::internal(e)),
         }
+    }
+
+    pub async fn manage_account(
+        &self,
+        req: ManageAccountRequest,
+    ) -> Result<ManageAccountResponse, ServiceError> {
+        let current_session_token = req.session_token.clone();
+        let response = crate::services::account::AccountService::new(
+            UserRepository::new(self.db.clone()),
+            self.settings.clone(),
+        )
+        .manage(req)
+        .await
+        .map_err(ServiceError::internal)?;
+
+        if response.success && response.sessions_ended > 0 {
+            use sha2::Digest;
+
+            let session_hash = format!(
+                "{:x}",
+                sha2::Sha256::digest(current_session_token.as_bytes())
+            );
+            let payload = serde_json::json!({
+                "action": "account_session_revoked",
+                "exclude_session_token_sha256": session_hash,
+            })
+            .to_string();
+            let command = CoreCommand {
+                r#type: CommandType::RequireReauth as i32,
+                target_username: response.username.clone(),
+                payload,
+            };
+            if let Err(error) = self.bus.broadcast(command).await {
+                tracing::warn!(%error, "Failed to notify other account sessions about revocation");
+            }
+        }
+
+        Ok(response)
     }
 }
