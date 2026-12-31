@@ -83,6 +83,20 @@ impl UserRepository {
         Ok(())
     }
 
+    pub async fn replace_totp_secret(
+        &self,
+        user_id: i64,
+        secret: Option<&str>,
+    ) -> Result<(), DbErr> {
+        let update = ActiveModel {
+            id: Set(user_id),
+            totp_secret: Set(secret.map(str::to_owned)),
+            ..Default::default()
+        };
+        update.update(&self.db).await?;
+        Ok(())
+    }
+
     pub async fn create_user(&self, username: &str, hash: &str) -> Result<i64, DbErr> {
         if self.get_user_by_name(username).await?.is_some() {
             return Err(DbErr::Custom("User already exists".into()));
@@ -169,6 +183,40 @@ impl UserRepository {
             ..Default::default()
         };
         self.update_and_revoke(user_id, update).await
+    }
+
+    pub async fn update_password_except_session(
+        &self,
+        user_id: i64,
+        new_hash: &str,
+        current_token: &str,
+    ) -> Result<u64, DbErr> {
+        let txn = self.db.begin().await?;
+        let update = ActiveModel {
+            id: Set(user_id),
+            password_hash: Set(new_hash.to_owned()),
+            failed_attempts: Set(0),
+            must_change_password: Set(false),
+            ..Default::default()
+        };
+        update.update(&txn).await?;
+        let deleted = s_entities::Entity::delete_many()
+            .filter(s_entities::Column::UserId.eq(user_id))
+            .filter(s_entities::Column::SessionToken.ne(current_token))
+            .exec(&txn)
+            .await?;
+        txn.commit().await?;
+        Ok(deleted.rows_affected)
+    }
+
+    pub async fn delete_other_sessions(
+        &self,
+        user_id: i64,
+        current_token: &str,
+    ) -> Result<u64, DbErr> {
+        self.sessions
+            .delete_other_sessions(user_id, current_token)
+            .await
     }
 
     pub async fn set_banned(&self, user_id: i64, val: bool) -> Result<(), DbErr> {
