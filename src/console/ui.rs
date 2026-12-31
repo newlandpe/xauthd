@@ -337,7 +337,7 @@ fn render_activity(
     let inner_height = area.height.saturating_sub(2) as usize;
     if shown > inner_height {
         let mut scrollbar_state =
-            ScrollbarState::new(shown).position(state.activity_list_state.offset());
+            list_scrollbar_state(shown, inner_height, state.activity_list_state.offset());
         frame.render_stateful_widget(
             Scrollbar::new(ScrollbarOrientation::VerticalRight)
                 .begin_symbol(None)
@@ -597,7 +597,7 @@ fn render_servers(
     let inner_height = area.height.saturating_sub(2) as usize;
     if count > inner_height {
         let mut scrollbar_state =
-            ScrollbarState::new(count).position(state.server_list_state.offset());
+            list_scrollbar_state(count, inner_height, state.server_list_state.offset());
         frame.render_stateful_widget(
             Scrollbar::new(ScrollbarOrientation::VerticalRight)
                 .begin_symbol(None)
@@ -623,6 +623,18 @@ fn render_servers(
             &mut scrollbar_state,
         );
     }
+}
+
+fn list_scrollbar_state(
+    item_count: usize,
+    viewport_height: usize,
+    offset: usize,
+) -> ScrollbarState {
+    // ListState::offset() ranges over the valid viewport positions, not every item.
+    let max_offset = item_count.saturating_sub(viewport_height);
+    ScrollbarState::new(max_offset.saturating_add(1))
+        .viewport_content_length(viewport_height)
+        .position(offset.min(max_offset))
 }
 
 fn render_command(frame: &mut Frame<'_>, area: Rect, state: &ConsoleState) {
