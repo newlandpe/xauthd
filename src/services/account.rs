@@ -18,9 +18,12 @@ impl AccountService {
         &self,
         request: ManageAccountRequest,
     ) -> Result<ManageAccountResponse, String> {
-        let session = SessionService::new(self.repo.clone(), self.settings.clone())
-            .validate(&request.session_token, &request.ip_address)
-            .await;
+        let session = SessionService::new(
+            UserRepository::new(self.repo.db().clone()),
+            self.settings.clone(),
+        )
+        .validate(&request.session_token, &request.ip_address)
+        .await;
         if !session.is_valid {
             return Ok(ManageAccountResponse {
                 code: "invalid_session".into(),
@@ -98,14 +101,6 @@ impl AccountService {
                 }
                 let secret = totp_rs::Secret::generate();
                 let secret_base32 = secret.to_base32();
-                let totp = totp_rs::Builder::new()
-                    .with_algorithm(totp_rs::Algorithm::SHA1)
-                    .with_digits(6)
-                    .with_skew(1)
-                    .with_step_duration(30)
-                    .with_secret(secret.as_bytes())
-                    .build()
-                    .map_err(|_| "TOTP setup failed".to_owned())?;
                 response.success = true;
                 response.code = "ok".into();
                 response.totp_secret = secret_base32.clone();
@@ -114,7 +109,6 @@ impl AccountService {
                     urlencoding::encode(&user.username),
                     secret_base32
                 );
-                let _ = totp;
             }
             "confirm_totp_setup" => {
                 if has_2fa {
@@ -203,6 +197,12 @@ impl AccountService {
         let reset = user
             .last_failed_attempt
             .is_some_and(|last| now.saturating_sub(last) > reset_after);
+        if reset {
+            self.repo
+                .reset_failed_attempts(user.id)
+                .await
+                .map_err(|_| "Database error".to_owned())?;
+        }
         let failed_attempts = if reset { 0 } else { user.failed_attempts };
 
         if failed_attempts >= self.settings.security.max_failed_attempts {
