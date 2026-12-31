@@ -102,11 +102,18 @@ impl AccountService {
                     &request.new_password,
                     &self.settings.password_hashing,
                 )?;
-                response.sessions_ended = self
-                    .repo
-                    .update_password_except_session(user.id, &hash, &request.session_token)
-                    .await
-                    .map_err(|_| "Database error".to_owned())?;
+                if request.end_other_sessions.unwrap_or(true) {
+                    response.sessions_ended = self
+                        .repo
+                        .update_password_except_session(user.id, &hash, &request.session_token)
+                        .await
+                        .map_err(|_| "Database error".to_owned())?;
+                } else {
+                    self.repo
+                        .update_password_preserving_sessions(user.id, &hash)
+                        .await
+                        .map_err(|_| "Database error".to_owned())?;
+                }
                 response.success = true;
                 response.code = "ok".into();
             }
