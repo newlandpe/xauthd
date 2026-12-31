@@ -85,7 +85,7 @@ session_ip_check = "strict"
 
 [totp]
 # If true, the totp step in the login chain is enforced.
-# Players without2FA will be forced to set it up.
+# Players without 2FA will be forced to set it up.
 required = false
 
 [auth_flow]
