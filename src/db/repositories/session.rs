@@ -49,6 +49,44 @@ impl SessionRepository {
             .await
     }
 
+    pub async fn list_active_for_user(&self, user_id: i64, now: i64) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::ExpiresAt.gt(now))
+            .order_by_desc(Column::CreatedAt)
+            .all(&self.db)
+            .await
+    }
+
+    pub async fn get_for_user(
+        &self,
+        user_id: i64,
+        session_id: i64,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::Id.eq(session_id))
+            .one(&self.db)
+            .await
+    }
+
+    pub async fn delete_for_user_except_current(
+        &self,
+        user_id: i64,
+        session_id: i64,
+        current_token: &str,
+        now: i64,
+    ) -> Result<bool, DbErr> {
+        let result = Entity::delete_many()
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::Id.eq(session_id))
+            .filter(Column::SessionToken.ne(current_token))
+            .filter(Column::ExpiresAt.gt(now))
+            .exec(&self.db)
+            .await?;
+        Ok(result.rows_affected == 1)
+    }
+
     // Replace the previous binding atomically. A concurrent logout must never
     // recreate a deleted session or leave a half-completed transfer.
     pub async fn bind_connection(&self, token: &str, connection: &str) -> Result<bool, DbErr> {
