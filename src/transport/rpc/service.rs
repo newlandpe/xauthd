@@ -387,10 +387,12 @@ impl XAuthCoreService {
         if response.success && response.sessions_ended > 0 {
             use sha2::Digest;
 
-            let session_hash = format!(
-                "{:x}",
-                sha2::Sha256::digest(current_session_token.as_bytes())
-            );
+            let digest = sha2::Sha256::digest(current_session_token.as_bytes());
+            let mut session_hash = String::with_capacity(digest.len() * 2);
+            for byte in digest {
+                session_hash.push(char::from(b"0123456789abcdef"[(byte >> 4) as usize]));
+                session_hash.push(char::from(b"0123456789abcdef"[(byte & 0x0f) as usize]));
+            }
             let payload = serde_json::json!({
                 "action": "account_session_revoked",
                 "exclude_session_token_sha256": session_hash,
