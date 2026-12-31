@@ -5,9 +5,9 @@ pub use service::XAuthCoreService;
 use crate::console::Dashboard;
 use crate::protocol::{
     constant_time_eq, AuthStepRequest, BindProxySessionRequest, ClientEntry, CoreCommand,
-    EndSessionRequest, EventType, ForcePasswordChangeRequest, OAuthRevokeRequest,
-    OAuthTokenRequest, PlayerInfoRequest, PluginEvent, ProxySessionRequest, ServiceError,
-    SessionRequest,
+    EndSessionRequest, EventType, ForcePasswordChangeRequest, ManageAccountRequest,
+    OAuthRevokeRequest, OAuthTokenRequest, PlayerInfoRequest, PluginEvent, ProxySessionRequest,
+    ServiceError, SessionRequest,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -464,6 +464,10 @@ async fn dispatch_request(
         "ForcePasswordChange" => match serde_json::from_value::<ForcePasswordChangeRequest>(params)
         {
             Ok(req) => to_message(id, core.force_password_change(req).await),
+            Err(e) => invalid_params(id, e),
+        },
+        "ManageAccount" => match serde_json::from_value::<ManageAccountRequest>(params) {
+            Ok(req) => to_message(id, core.manage_account(req).await),
             Err(e) => invalid_params(id, e),
         },
         "GenerateOAuthToken" => match serde_json::from_value::<OAuthTokenRequest>(params) {
