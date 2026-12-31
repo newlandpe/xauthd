@@ -86,4 +86,17 @@ impl SessionRepository {
         }
         Ok(())
     }
+
+    pub async fn delete_other_sessions(
+        &self,
+        user_id: i64,
+        current_token: &str,
+    ) -> Result<u64, DbErr> {
+        let result = Entity::delete_many()
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::SessionToken.ne(current_token))
+            .exec(&self.db)
+            .await?;
+        Ok(result.rows_affected)
+    }
 }
