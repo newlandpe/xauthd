@@ -265,3 +265,27 @@ pub struct ForcePasswordChangeRequest {
 pub struct ForcePasswordChangeResponse {
     pub success: bool,
 }
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ManageAccountRequest {
+    pub action: String,
+    pub session_token: String,
+    pub ip_address: String,
+    pub current_password: String,
+    pub new_password: String,
+    pub totp_code: String,
+    pub totp_secret: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ManageAccountResponse {
+    pub success: bool,
+    pub code: String,
+    pub username: String,
+    pub has_2fa: bool,
+    pub totp_secret: String,
+    pub otpauth_uri: String,
+    pub sessions_ended: u64,
+}
